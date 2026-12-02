@@ -297,6 +297,11 @@ $(document).ready(function() {
         loadMarket(curSym);
         loadStockOptionChain(curSym);
     });
+    $('#stock-chain-expiry').on('change', function() {
+        if (curSym && !['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'].includes(curSym)) {
+            loadStockOptionChain(curSym, this.value);
+        }
+    });
     $('.sym-tab').on('click', function() {
         $('.sym-tab').removeClass('active');
         $(this).addClass('active');
