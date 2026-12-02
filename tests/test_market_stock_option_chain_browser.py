@@ -59,10 +59,10 @@ def _run_browser(chain_symbol):
         page.add_script_tag(path=str(JQUERY))
         page.add_script_tag(content=_page_payload())
         try:
-            page.locator("#market-stock-select option[value='RELIANCE']").wait_for(timeout=5000)
+            page.locator("#market-stock-select option[value='RELIANCE']").wait_for(state="attached", timeout=5000)
         except Exception as exc:
             raise AssertionError(
-                "Stock universe option was not populated. Browser diagnostics: "
+                "Stock universe option was not inserted into the DOM. Browser diagnostics: "
                 + json.dumps(diagnostics, indent=2)
             ) from exc
         page.locator("#market-stock-select").select_option("RELIANCE")
