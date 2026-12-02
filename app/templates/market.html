@@ -36,6 +36,35 @@
     </div>
 </div>
 
+<!-- NSE Stock F&O Option Chain: rendered only for a selected verified stock -->
+<div class="card" id="stock-option-chain-panel" style="margin-bottom:1rem;display:none;">
+    <div style="display:flex;gap:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+        <h3 style="margin:0;">Stock Option Chain — <span id="stock-chain-symbol">--</span></h3>
+        <label for="stock-chain-expiry">Expiry
+            <select id="stock-chain-expiry" aria-label="Option chain expiry"></select>
+        </label>
+    </div>
+    <div id="stock-chain-status" class="td-neutral" style="margin:.65rem 0;">WAIT — Loading option chain…</div>
+    <div id="stock-chain-summary" style="margin-bottom:.65rem;font-size:.85rem;color:var(--text2);"></div>
+    <div style="overflow-x:auto;">
+        <table style="width:100%;min-width:760px;border-collapse:collapse;font-size:.82rem;">
+            <thead><tr>
+                <th colspan="4" style="text-align:center;">CALL (CE)</th>
+                <th style="text-align:center;">STRIKE</th>
+                <th colspan="4" style="text-align:center;">PUT (PE)</th>
+            </tr><tr>
+                <th>OI</th><th>OI Chg</th><th>Volume</th><th>LTP</th>
+                <th>Price</th>
+                <th>LTP</th><th>Volume</th><th>OI Chg</th><th>OI</th>
+            </tr></thead>
+            <tbody id="stock-chain-rows"><tr><td colspan="9" style="text-align:center;">WAIT — Data unavailable</td></tr></tbody>
+        </table>
+    </div>
+    <div style="margin-top:.5rem;font-size:.75rem;color:var(--text2);">
+        Values are shown only when supplied by the broker. This is market data, not a trade recommendation.
+    </div>
+</div>
+
 <!-- Sector Performance -->
 <div class="card" style="margin-bottom:1rem;">
     <h3 style="margin-bottom:0.5rem;">Sector Performance</h3>
@@ -86,6 +115,97 @@ function loadMarket(sym) {
     }).fail(function(xhr) {
         $('#market-raw').html('<div class="error-msg">⚠ ' + (JSON.parse(xhr.responseText || '{}').detail || 'Failed to load') + '</div>');
     });
+}
+
+var stockChainRequestId = 0;
+
+function chainNumber(value) {
+    if (value === null || value === undefined || value === '') return '—';
+    var n = Number(value);
+    return Number.isFinite(n) ? n.toLocaleString('en-IN', {maximumFractionDigits:2}) : '—';
+}
+
+function chainLegCell(leg, keys) {
+    if (!leg || typeof leg !== 'object') return '—';
+    for (var i = 0; i < keys.length; i++) {
+        if (leg[keys[i]] !== null && leg[keys[i]] !== undefined && leg[keys[i]] !== '') {
+            return chainNumber(leg[keys[i]]);
+        }
+    }
+    return '—';
+}
+
+function loadStockOptionChain(symbol, expiry) {
+    var requestId = ++stockChainRequestId;
+    $('#stock-option-chain-panel').show();
+    $('#stock-chain-symbol').text(symbol);
+    $('#stock-chain-status').text('WAIT — Loading broker option chain…');
+    $('#stock-chain-summary').text('');
+    $('#stock-chain-rows').html('<tr><td colspan="9" style="text-align:center;">Loading…</td></tr>');
+    var url = '/api/market/option-chain/' + encodeURIComponent(symbol);
+    if (expiry) url += '?expiry=' + encodeURIComponent(expiry);
+    $.getJSON(url).done(function(d) {
+        if (requestId !== stockChainRequestId) return;
+        if (!d || !Array.isArray(d.data) || !d.data.length) {
+            $('#stock-chain-status').text('WAIT — Option-chain data unavailable');
+            $('#stock-chain-rows').html('<tr><td colspan="9" style="text-align:center;">DATA UNAVAILABLE</td></tr>');
+            return;
+        }
+        var expiries = Array.isArray(d.all_expiries) ? d.all_expiries : [];
+        var selectedExpiry = d.expiry || expiry || '';
+        var $expiry = $('#stock-chain-expiry');
+        if (!expiry || $expiry.data('symbol') !== symbol) {
+            $expiry.empty();
+            expiries.forEach(function(item) {
+                $('<option>').val(item).text(item).appendTo($expiry);
+            });
+            if (selectedExpiry && !expiries.includes(selectedExpiry)) {
+                $('<option>').val(selectedExpiry).text(selectedExpiry).appendTo($expiry);
+            }
+            $expiry.val(selectedExpiry);
+            $expiry.data('symbol', symbol);
+        } else {
+            $expiry.val(selectedExpiry);
+        }
+        $('#stock-chain-summary').text(
+            'Underlying: ' + chainNumber(d.underlying_price) +
+            ' | Expiry: ' + (selectedExpiry || '—') +
+            ' | Source: ' + (d.data_source || 'UNAVAILABLE') +
+            (d.live_option_data_source ? ' | Live overlay: ' + d.live_option_data_source : '')
+        );
+        var rows = d.data.map(function(row) {
+            var ce = row.CE || null, pe = row.PE || null;
+            return '<tr>' +
+                '<td>' + chainLegCell(ce, ['openInterest','opnInterest']) + '</td>' +
+                '<td>' + chainLegCell(ce, ['changeinOpenInterest','opnInterestChange']) + '</td>' +
+                '<td>' + chainLegCell(ce, ['totalTradedVolume','tradeVolume']) + '</td>' +
+                '<td>' + chainLegCell(ce, ['lastPrice','ltp']) + '</td>' +
+                '<td style="text-align:center;font-weight:600;">' + chainNumber(row.strikePrice) + '</td>' +
+                '<td>' + chainLegCell(pe, ['lastPrice','ltp']) + '</td>' +
+                '<td>' + chainLegCell(pe, ['totalTradedVolume','tradeVolume']) + '</td>' +
+                '<td>' + chainLegCell(pe, ['changeinOpenInterest','opnInterestChange']) + '</td>' +
+                '<td>' + chainLegCell(pe, ['openInterest','opnInterest']) + '</td>' +
+                '</tr>';
+        }).join('');
+        $('#stock-chain-rows').html(rows);
+        $('#stock-chain-status').text(
+            'DATA RECEIVED — ' + d.data.length + ' strikes | ' +
+            (d.live_option_ticks_merged !== undefined
+                ? d.live_option_ticks_merged + ' live quote updates'
+                : 'live quote count not supplied')
+        );
+    }).fail(function(xhr) {
+        if (requestId !== stockChainRequestId) return;
+        var detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Broker option chain unavailable';
+        $('#stock-chain-status').text('WAIT — ' + detail);
+        $('#stock-chain-rows').html('<tr><td colspan="9" style="text-align:center;">DATA UNAVAILABLE — no fallback values displayed</td></tr>');
+    });
+}
+
+function hideStockOptionChain() {
+    stockChainRequestId++;
+    $('#stock-option-chain-panel').hide();
+    $('#stock-chain-expiry').empty().removeData('symbol');
 }
 
 function pctBadge(v) {
@@ -175,11 +295,14 @@ $(document).ready(function() {
         $('.sym-tab').removeClass('active');
         curSym=this.value;
         loadMarket(curSym);
+        loadStockOptionChain(curSym);
     });
     $('.sym-tab').on('click', function() {
         $('.sym-tab').removeClass('active');
         $(this).addClass('active');
         curSym = $(this).data('sym');
+        $('#market-stock-select').val('');
+        hideStockOptionChain();
         loadMarket(curSym);
     });
 });
