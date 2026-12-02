@@ -179,7 +179,7 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
             "#spot-open": "22,100",
             "#spot-prev": "21,950",
             "#tech-rsi": "62.4",
-            "#tech-macd": "125.50",
+            "#tech-macd": "125.5",
             "#tech-support": "21,800",
             "#tech-resist": "22,600",
         }
