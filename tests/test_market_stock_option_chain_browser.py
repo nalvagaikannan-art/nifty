@@ -1,0 +1,100 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MARKET_TEMPLATE = ROOT / "app" / "templates" / "market.html"
+JQUERY = ROOT / "node_modules" / "jquery" / "dist" / "jquery.min.js"
+
+HTML = """
+<!doctype html><html><body>
+<button class="sym-tab active" data-sym="NIFTY">NIFTY</button>
+<button class="sym-tab" data-sym="BANKNIFTY">BANKNIFTY</button>
+<button class="sym-tab" data-sym="FINNIFTY">FINNIFTY</button>
+<button class="sym-tab" data-sym="SENSEX">SENSEX</button>
+<select id="market-stock-select"><option value="">Stocks</option></select>
+<div id="spot-price"></div><div id="spot-change"></div><div id="spot-high"></div>
+<div id="spot-low"></div><div id="spot-open"></div><div id="spot-prev"></div>
+<div id="tech-rsi"></div><div id="tech-macd"></div><div id="tech-support"></div><div id="tech-resist"></div>
+<div id="market-raw"></div><div id="sector-perf"></div><div id="global-mkt"></div><div id="fii-dii"></div>
+<div id="stock-option-chain-panel"><span id="stock-chain-symbol"></span>
+<select id="stock-chain-expiry"></select><div id="stock-chain-status"></div>
+<div id="stock-chain-summary"></div><table><tbody id="stock-chain-rows"></tbody></table></div>
+</body></html>
+"""
+
+
+def _page_payload():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    scripts = re.findall(r"<script>(.*?)</script>", source, flags=re.DOTALL)
+    assert scripts, "market.html must retain its inline page script"
+    return scripts[-1]
+
+
+def _run_browser(chain_symbol):
+    assert JQUERY.exists(), "Install npm jquery before running browser QA"
+    chain = {
+        "symbol": chain_symbol,
+        "expiry": "2026-12-31",
+        "all_expiries": ["2026-12-31", "2027-01-28"],
+        "underlying_price": 1500.0,
+        "data_source": "angel_one",
+        "data": [{"strikePrice": 1500, "CE": {"openInterest": 120, "lastPrice": 12.5},
+                  "PE": {"openInterest": 90, "lastPrice": 10.0}}],
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.route("**/api/**", lambda route: _mock_api(route, chain))
+        page.set_content(HTML)
+        page.add_script_tag(path=str(JQUERY))
+        page.add_script_tag(content=_page_payload())
+        page.locator("#market-stock-select").select_option("RELIANCE")
+        page.wait_for_timeout(100)
+        result = {
+            "status": page.locator("#stock-chain-status").inner_text(),
+            "expiry_disabled": page.locator("#stock-chain-expiry").is_disabled(),
+            "expiry_values": page.locator("#stock-chain-expiry option").all_text_contents(),
+            "rows": page.locator("#stock-chain-rows").inner_text(),
+        }
+        browser.close()
+        return result
+
+
+def _mock_api(route, chain):
+    url = route.request.url
+    if url.endswith("/api/market/symbols"):
+        payload = {"stocks_available": True, "stocks": ["RELIANCE", "SBIN"]}
+    elif "/api/market/option-chain/" in url:
+        payload = chain
+    elif "/api/market/spot/" in url:
+        payload = {"price": 1500, "change": 0.5, "high": 1510, "low": 1490,
+                   "open": 1495, "prev_close": 1492, "indicators": {}}
+    elif "/api/market-intel/sector-performance" in url:
+        payload = {"sectors": [], "top_sector": {"name": "-", "change_percent": 0},
+                   "weak_sector": {"name": "-", "change_percent": 0}, "rotation": "-"}
+    elif "/api/market-intel/global-markets" in url:
+        payload = {"instruments": {}, "gift_nifty_change_pct": None, "global_change_pct": None}
+    elif "/api/market-intel/fii-dii" in url:
+        payload = {"source": "unavailable"}
+    else:
+        payload = {}
+    route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+
+@pytest.mark.parametrize("chain_symbol,expected", [("RELIANCE", "DATA RECEIVED"),
+                                                     ("SBIN", "Option-chain data unavailable")])
+def test_market_stock_chain_browser_expiry_and_symbol_guard(chain_symbol, expected):
+    result = _run_browser(chain_symbol)
+    if chain_symbol == "RELIANCE":
+        assert result["status"].startswith(expected)
+        assert result["expiry_disabled"] is False
+        assert "2026-12-31" in result["expiry_values"]
+        assert "1500" in result["rows"]
+    else:
+        assert expected in result["status"]
+        assert result["expiry_disabled"] is True
