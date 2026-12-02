@@ -112,3 +112,51 @@ def test_market_stock_chain_browser_expiry_and_symbol_guard(chain_symbol, expect
     else:
         assert expected in result["status"]
         assert result["expiry_disabled"] is True
+
+
+def test_market_spot_browser_ignores_late_response_from_previous_symbol():
+    assert JQUERY.exists(), "Install npm jquery before running browser QA"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.set_content(HTML)
+        page.add_script_tag(path=str(JQUERY))
+        page.evaluate("""() => {
+            window.__spotRequests = [];
+            const originalGet = $.get;
+            $.get = function(url, ...args) {
+                if (String(url).includes('/api/market/spot/')) {
+                    const deferred = $.Deferred();
+                    const xhr = deferred.promise();
+                    xhr.readyState = 1;
+                    xhr.abort = function() {}; // Simulate a request already beyond transport cancellation.
+                    window.__spotRequests.push({deferred, xhr, url});
+                    return xhr;
+                }
+                return originalGet.call(this, url, ...args);
+            };
+        }""")
+        page.add_script_tag(content=_page_payload())
+        page.wait_for_function("() => window.__spotRequests.length >= 1")
+        page.evaluate("""() => {
+            curSym = 'BANKNIFTY';
+            loadMarket(curSym);
+        }""")
+        page.wait_for_function("() => window.__spotRequests.length >= 2")
+        page.evaluate("""() => {
+            window.__spotRequests[1].deferred.resolve({
+                price: 22222, change: 1.25, high: 22300, low: 22000,
+                open: 22100, prev_close: 21950, indicators: {}
+            });
+        }""")
+        page.wait_for_function("() => document.querySelector('#spot-price').textContent === '22,222'")
+        page.evaluate("""() => {
+            window.__spotRequests[0].deferred.resolve({
+                price: 11111, change: -2.5, high: 11200, low: 11000,
+                open: 11150, prev_close: 11300, indicators: {}
+            });
+        }""")
+        page.wait_for_timeout(100)
+        assert page.locator("#spot-price").inner_text() == "22,222"
+        assert "1.25%" in page.locator("#spot-change").inner_text()
+        browser.close()
