@@ -179,4 +179,10 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
         for selector, expected in expected_values.items():
             assert page.locator(selector).inner_text() == expected, selector
         assert "1.25%" in page.locator("#spot-change").inner_text()
+        assert diagnostics["page_errors"] == [], (
+            "Unexpected browser page errors: " + json.dumps(diagnostics, indent=2)
+        )
+        assert diagnostics["console_errors"] == [], (
+            "Unexpected browser console errors: " + json.dumps(diagnostics, indent=2)
+        )
         browser.close()
