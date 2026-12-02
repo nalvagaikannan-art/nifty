@@ -51,3 +51,7 @@ def test_stock_expiry_selector_clears_and_disables_for_new_symbol_until_loaded()
     assert "$expiry.prop('disabled', true);" in source
     assert "$expiry.prop('disabled', false);" in source
     assert "$expiry.empty().removeData('symbol');" in source
+
+def test_stock_chain_rejects_response_for_a_different_symbol():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "String(d.symbol || '').toUpperCase() !== String(symbol).toUpperCase()" in source
