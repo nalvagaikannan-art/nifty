@@ -53,8 +53,11 @@ def _run_browser(chain_symbol):
         page.set_content(HTML)
         page.add_script_tag(path=str(JQUERY))
         page.add_script_tag(content=_page_payload())
+        page.locator("#market-stock-select option[value='RELIANCE']").wait_for()
         page.locator("#market-stock-select").select_option("RELIANCE")
-        page.wait_for_timeout(100)
+        page.wait_for_function(
+            "() => !document.querySelector('#stock-chain-status').textContent.includes('Loading broker')"
+        )
         result = {
             "status": page.locator("#stock-chain-status").inner_text(),
             "expiry_disabled": page.locator("#stock-chain-expiry").is_disabled(),
