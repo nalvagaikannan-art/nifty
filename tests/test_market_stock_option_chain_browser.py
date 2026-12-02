@@ -125,6 +125,9 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
+        diagnostics = {"page_errors": [], "console_errors": []}
+        page.on("pageerror", lambda error: diagnostics["page_errors"].append(str(error)))
+        page.on("console", lambda msg: diagnostics["console_errors"].append(msg.text) if msg.type == "error" else None)
         page.set_content(HTML)
         page.add_script_tag(path=str(JQUERY))
         page.evaluate("""() => {
