@@ -172,7 +172,7 @@ function loadStockOptionChain(symbol, expiry) {
     if (expiry) url += '?expiry=' + encodeURIComponent(expiry);
     $.getJSON(url).done(function(d) {
         if (requestId !== stockChainRequestId) return;
-        if (!d || !Array.isArray(d.data) || !d.data.length) {
+        if (!d || String(d.symbol || '').toUpperCase() !== String(symbol).toUpperCase() || !Array.isArray(d.data) || !d.data.length) {
             $('#stock-chain-status').text('WAIT — Option-chain data unavailable');
             $('#stock-chain-rows').html('<tr><td colspan="9" style="text-align:center;">DATA UNAVAILABLE</td></tr>');
             return;
