@@ -4,10 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.angel_one import AngelOneSession
+from app.services.angel_one import AngelOneError, AngelOneSession
 
 
 class _FakeAsyncClient:
+    def __init__(self, *args, **kwargs):
+        pass
+
     async def __aenter__(self):
         return self
 
@@ -111,7 +114,7 @@ async def test_option_chain_does_not_attach_unmatched_token_to_either_leg(monkey
         {"symbolToken": "UNRELATED", "ltp": "999", "opnInterest": "999"},
     ])
 
-    with pytest.raises(Exception, match="Quote batch returned no matchable rows"):
+    with pytest.raises(AngelOneError, match="Quote batch returned no matchable rows"):
         await session.get_option_chain(
             "RELIANCE", expiry="31DEC2099", strikes_each_side=0, spot_price=2500,
         )
