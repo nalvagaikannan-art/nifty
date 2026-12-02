@@ -35,3 +35,19 @@ def test_index_tabs_hide_stock_chain_and_clear_stock_selection():
     assert "hideStockOptionChain();" in source
     assert "$('#market-stock-select').val('');" in source
     assert "stockChainRequestId++;" in source
+
+
+def test_market_spot_requests_abort_and_ignore_stale_symbol_responses():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "var marketRequestId = 0;" in source
+    assert "marketSpotRequest.abort();" in source
+    assert "requestId !== marketRequestId || curSym !== requestedSymbol" in source
+    assert "resetMarketSpotDisplay();" in source
+
+
+def test_stock_expiry_selector_clears_and_disables_for_new_symbol_until_loaded():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "$expiry.empty().append($('<option>').val('').text('Loading expiries…'));" in source
+    assert "$expiry.prop('disabled', true);" in source
+    assert "$expiry.prop('disabled', false);" in source
+    assert "$expiry.empty().removeData('symbol');" in source
