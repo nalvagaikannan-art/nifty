@@ -49,11 +49,22 @@ def _run_browser(chain_symbol):
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
+        diagnostics = {"page_errors": [], "console_errors": [], "requests": [], "responses": []}
+        page.on("pageerror", lambda error: diagnostics["page_errors"].append(str(error)))
+        page.on("console", lambda msg: diagnostics["console_errors"].append(msg.text) if msg.type == "error" else None)
+        page.on("request", lambda req: diagnostics["requests"].append(req.url) if "/api/" in req.url else None)
+        page.on("response", lambda resp: diagnostics["responses"].append({"url": resp.url, "status": resp.status}) if "/api/" in resp.url else None)
         page.route("**/api/**", lambda route: _mock_api(route, chain))
         page.set_content(HTML)
         page.add_script_tag(path=str(JQUERY))
         page.add_script_tag(content=_page_payload())
-        page.locator("#market-stock-select option[value='RELIANCE']").wait_for()
+        try:
+            page.locator("#market-stock-select option[value='RELIANCE']").wait_for(timeout=5000)
+        except Exception as exc:
+            raise AssertionError(
+                "Stock universe option was not populated. Browser diagnostics: "
+                + json.dumps(diagnostics, indent=2)
+            ) from exc
         page.locator("#market-stock-select").select_option("RELIANCE")
         page.wait_for_function(
             "() => !document.querySelector('#stock-chain-status').textContent.includes('Loading broker')"
