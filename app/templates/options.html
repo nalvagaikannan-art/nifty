@@ -68,6 +68,8 @@
 <script>
     let currentSymbol = 'NIFTY';
     let currentExpiry = '';
+    let optionChainRequestId = 0;
+    let activeOptionChainRequest = null;
 
     function loadFnoStockOptions(selector) {
         $.getJSON('/api/market/symbols').done(function(universe) {
@@ -96,20 +98,44 @@
         });
     });
 
-    function loadOptionChain(symbol, expiry) {
-        $('#chain-status').removeClass('error').text('Loading option chain for ' + symbol + '...').show();
+    function clearOptionChainDisplay() {
+        $('#underlying-price, #expiry-date, #pcr-value, #maxpain-value, #ce-max-oi, #pe-max-oi').text('--');
+        $('#option-chain-body').empty();
         $('#option-chain-table').hide();
+        $('#expiry-select').hide().find('option:not(:first)').remove();
+    }
 
-        const url = '/api/options/chain/' + symbol + (expiry ? '?expiry=' + expiry : '');
-        $.get(url)
-            .done(function(chain) { renderChain(chain); })
-            .fail(function(xhr) {
+    function loadOptionChain(symbol, expiry) {
+        const requestId = ++optionChainRequestId;
+        if (activeOptionChainRequest && activeOptionChainRequest.readyState !== 4) {
+            activeOptionChainRequest.abort();
+        }
+        clearOptionChainDisplay();
+        $('#chain-status').removeClass('error').text('Loading option chain for ' + symbol + '...').show();
+
+        const url = '/api/options/chain/' + encodeURIComponent(symbol) + (expiry ? '?expiry=' + encodeURIComponent(expiry) : '');
+        activeOptionChainRequest = $.ajax({ url: url, method: 'GET', dataType: 'json' })
+            .done(function(chain) {
+                if (requestId !== optionChainRequestId || symbol !== currentSymbol) return;
+                if (!chain || String(chain.symbol || '').toUpperCase() !== String(symbol).toUpperCase()) {
+                    clearOptionChainDisplay();
+                    $('#chain-status').addClass('error').text('⚠️ DATA UNAVAILABLE: response symbol does not match selected symbol.');
+                    return;
+                }
+                renderChain(chain, symbol, requestId);
+            })
+            .fail(function(xhr, status) {
+                if (status === 'abort' || requestId !== optionChainRequestId || symbol !== currentSymbol) return;
                 let detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Data unavailable.';
-                $('#chain-status').addClass('error').text('⚠️ Option chain could not be loaded: ' + detail);
+                clearOptionChainDisplay();
+                $('#chain-status').addClass('error').text('⚠️ Option chain could not be loaded: ' + detail).show();
             });
     }
 
-    function renderChain(chain) {
+    function renderChain(chain, expectedSymbol, requestId) {
+        if (requestId !== optionChainRequestId ||
+            String(chain.symbol || '').toUpperCase() !== String(expectedSymbol || '').toUpperCase() ||
+            String(currentSymbol || '').toUpperCase() !== String(expectedSymbol || '').toUpperCase()) return;
         $('#underlying-price').text(chain.underlying_price ? chain.underlying_price.toFixed(2) : '--');
         $('#expiry-date').text(chain.expiry || '--');
         $('#pcr-value').text(chain.pcr ? chain.pcr.toFixed(3) : '--');
