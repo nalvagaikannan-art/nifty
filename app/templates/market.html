@@ -99,6 +99,23 @@ function resetMarketSpotDisplay() {
     $('#spot-change, #tech-rsi, #tech-macd, #tech-support, #tech-resist').text('--');
 }
 
+function marketNumber(value, maximumFractionDigits) {
+    if (value === null || value === undefined || value === '') return '--';
+    var number = Number(value);
+    return Number.isFinite(number)
+        ? number.toLocaleString('en-IN', {maximumFractionDigits: maximumFractionDigits})
+        : '--';
+}
+
+function marketPercent(value) {
+    if (value === null || value === undefined || value === '') return '--';
+    var number = Number(value);
+    if (!Number.isFinite(number)) return '--';
+    var cls = number >= 0 ? 'td-green' : 'td-red';
+    var arrow = number >= 0 ? '▲' : '▼';
+    return '<span class="' + cls + '">' + arrow + ' ' + number.toFixed(2) + '%</span>';
+}
+
 function loadMarket(sym) {
     var requestId = ++marketRequestId;
     var requestedSymbol = String(sym || '').toUpperCase();
@@ -110,20 +127,18 @@ function loadMarket(sym) {
     marketSpotRequest = $.get('/api/market/spot/' + encodeURIComponent(requestedSymbol))
         .done(function(d) {
             if (requestId !== marketRequestId || curSym !== requestedSymbol) return;
-            $('#spot-price').text(d.price ? d.price.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-            var chg = d.change || d.change_pct;
-            $('#spot-change').html(chg !== undefined
-                ? '<span class="' + (chg >= 0 ? 'td-green' : 'td-red') + '">' + (chg >= 0 ? '▲' : '▼') + ' ' + chg.toFixed(2) + '%</span>'
-                : '--');
-            $('#spot-high').text(d.high ? d.high.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-            $('#spot-low').text(d.low ? d.low.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-            $('#spot-open').text(d.open ? d.open.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-            $('#spot-prev').text(d.prev_close ? d.prev_close.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            $('#spot-price').text(marketNumber(d.price, 2));
+            var chg = d.change !== null && d.change !== undefined ? d.change : d.change_pct;
+            $('#spot-change').html(marketPercent(chg));
+            $('#spot-high').text(marketNumber(d.high, 2));
+            $('#spot-low').text(marketNumber(d.low, 2));
+            $('#spot-open').text(marketNumber(d.open, 2));
+            $('#spot-prev').text(marketNumber(d.prev_close, 2));
             if (d.indicators) {
-                $('#tech-rsi').text(d.indicators.rsi !== undefined ? d.indicators.rsi.toFixed(1) : '--');
-                $('#tech-macd').text(d.indicators.macd !== undefined ? d.indicators.macd.toFixed(2) : '--');
-                $('#tech-support').text(d.indicators.support ? d.indicators.support.toLocaleString('en-IN') : '--');
-                $('#tech-resist').text(d.indicators.resistance ? d.indicators.resistance.toLocaleString('en-IN') : '--');
+                $('#tech-rsi').text(marketNumber(d.indicators.rsi, 1));
+                $('#tech-macd').text(marketNumber(d.indicators.macd, 2));
+                $('#tech-support').text(marketNumber(d.indicators.support, 2));
+                $('#tech-resist').text(marketNumber(d.indicators.resistance, 2));
             }
             $('#market-raw').html('<pre style="font-size:0.78rem;color:var(--text2);overflow-x:auto;">' + JSON.stringify(d, null, 2) + '</pre>');
         })

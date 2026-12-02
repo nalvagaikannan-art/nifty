@@ -55,3 +55,18 @@ def test_stock_expiry_selector_clears_and_disables_for_new_symbol_until_loaded()
 def test_stock_chain_rejects_response_for_a_different_symbol():
     source = MARKET_TEMPLATE.read_text(encoding="utf-8")
     assert "String(d.symbol || '').toUpperCase() !== String(symbol).toUpperCase()" in source
+
+def test_market_spot_display_preserves_real_zero_and_rejects_missing_values():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "function marketNumber(value, maximumFractionDigits)" in source
+    assert "value === null || value === undefined || value === ''" in source
+    assert "Number.isFinite(number)" in source
+    assert "$('#spot-price').text(marketNumber(d.price, 2));" in source
+    assert "$('#spot-high').text(marketNumber(d.high, 2));" in source
+    assert "$('#spot-low').text(marketNumber(d.low, 2));" in source
+    assert "$('#spot-open').text(marketNumber(d.open, 2));" in source
+    assert "$('#spot-prev').text(marketNumber(d.prev_close, 2));" in source
+    assert "d.change !== null && d.change !== undefined ? d.change : d.change_pct" in source
+    assert "$('#spot-change').html(marketPercent(chg));" in source
+    assert "function marketPercent(value)" in source
+    assert "number.toFixed(2) + '%</span>'" in source
