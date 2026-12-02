@@ -11,7 +11,7 @@ MARKET_TEMPLATE = ROOT / "app" / "templates" / "market.html"
 JQUERY = ROOT / "node_modules" / "jquery" / "dist" / "jquery.min.js"
 
 HTML = """
-<!doctype html><html><body>
+<!doctype html><html><head><base href="http://localhost/"></head><body>
 <button class="sym-tab active" data-sym="NIFTY">NIFTY</button>
 <button class="sym-tab" data-sym="BANKNIFTY">BANKNIFTY</button>
 <button class="sym-tab" data-sym="FINNIFTY">FINNIFTY</button>
