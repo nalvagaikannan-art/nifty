@@ -91,30 +91,50 @@
 
 <script>
 var curSym = 'NIFTY';
+var marketRequestId = 0;
+var marketSpotRequest = null;
+
+function resetMarketSpotDisplay() {
+    $('#spot-price, #spot-high, #spot-low, #spot-open, #spot-prev').text('--');
+    $('#spot-change, #tech-rsi, #tech-macd, #tech-support, #tech-resist').text('--');
+}
 
 function loadMarket(sym) {
+    var requestId = ++marketRequestId;
+    var requestedSymbol = String(sym || '').toUpperCase();
+    if (marketSpotRequest && marketSpotRequest.readyState !== 4) {
+        marketSpotRequest.abort();
+    }
+    resetMarketSpotDisplay();
     $('#market-raw').html('<span class="spinner"></span> Loading...');
-    $.get('/api/market/spot/' + sym, function(d) {
-        $('#spot-price').text(d.price ? d.price.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-        var chg = d.change || d.change_pct;
-        $('#spot-change').html(chg !== undefined
-            ? '<span class="' + (chg >= 0 ? 'td-green' : 'td-red') + '">' + (chg >= 0 ? '▲' : '▼') + ' ' + chg.toFixed(2) + '%</span>'
-            : '--');
-        $('#spot-high').text(d.high ? d.high.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-        $('#spot-low').text(d.low ? d.low.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-        $('#spot-open').text(d.open ? d.open.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-        $('#spot-prev').text(d.prev_close ? d.prev_close.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
-        // Tech indicators
-        if (d.indicators) {
-            $('#tech-rsi').text(d.indicators.rsi !== undefined ? d.indicators.rsi.toFixed(1) : '--');
-            $('#tech-macd').text(d.indicators.macd !== undefined ? d.indicators.macd.toFixed(2) : '--');
-            $('#tech-support').text(d.indicators.support ? d.indicators.support.toLocaleString('en-IN') : '--');
-            $('#tech-resist').text(d.indicators.resistance ? d.indicators.resistance.toLocaleString('en-IN') : '--');
-        }
-        $('#market-raw').html('<pre style="font-size:0.78rem;color:var(--text2);overflow-x:auto;">' + JSON.stringify(d, null, 2) + '</pre>');
-    }).fail(function(xhr) {
-        $('#market-raw').html('<div class="error-msg">⚠ ' + (JSON.parse(xhr.responseText || '{}').detail || 'Failed to load') + '</div>');
-    });
+    marketSpotRequest = $.get('/api/market/spot/' + encodeURIComponent(requestedSymbol))
+        .done(function(d) {
+            if (requestId !== marketRequestId || curSym !== requestedSymbol) return;
+            $('#spot-price').text(d.price ? d.price.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            var chg = d.change || d.change_pct;
+            $('#spot-change').html(chg !== undefined
+                ? '<span class="' + (chg >= 0 ? 'td-green' : 'td-red') + '">' + (chg >= 0 ? '▲' : '▼') + ' ' + chg.toFixed(2) + '%</span>'
+                : '--');
+            $('#spot-high').text(d.high ? d.high.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            $('#spot-low').text(d.low ? d.low.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            $('#spot-open').text(d.open ? d.open.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            $('#spot-prev').text(d.prev_close ? d.prev_close.toLocaleString('en-IN', {maximumFractionDigits:2}) : '--');
+            if (d.indicators) {
+                $('#tech-rsi').text(d.indicators.rsi !== undefined ? d.indicators.rsi.toFixed(1) : '--');
+                $('#tech-macd').text(d.indicators.macd !== undefined ? d.indicators.macd.toFixed(2) : '--');
+                $('#tech-support').text(d.indicators.support ? d.indicators.support.toLocaleString('en-IN') : '--');
+                $('#tech-resist').text(d.indicators.resistance ? d.indicators.resistance.toLocaleString('en-IN') : '--');
+            }
+            $('#market-raw').html('<pre style="font-size:0.78rem;color:var(--text2);overflow-x:auto;">' + JSON.stringify(d, null, 2) + '</pre>');
+        })
+        .fail(function(xhr, status) {
+            if (requestId !== marketRequestId || curSym !== requestedSymbol || status === 'abort') return;
+            var detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Failed to load';
+            $('#market-raw').html('<div class="error-msg">⚠ ' + detail + '</div>');
+        })
+        .always(function() {
+            if (requestId === marketRequestId) marketSpotRequest = null;
+        });
 }
 
 var stockChainRequestId = 0;
@@ -137,6 +157,12 @@ function chainLegCell(leg, keys) {
 
 function loadStockOptionChain(symbol, expiry) {
     var requestId = ++stockChainRequestId;
+    var $expiry = $('#stock-chain-expiry');
+    if ($expiry.data('symbol') !== symbol) {
+        $expiry.empty().append($('<option>').val('').text('Loading expiries…'));
+        $expiry.removeData('symbol');
+    }
+    $expiry.prop('disabled', true);
     $('#stock-option-chain-panel').show();
     $('#stock-chain-symbol').text(symbol);
     $('#stock-chain-status').text('WAIT — Loading broker option chain…');
@@ -153,7 +179,6 @@ function loadStockOptionChain(symbol, expiry) {
         }
         var expiries = Array.isArray(d.all_expiries) ? d.all_expiries : [];
         var selectedExpiry = d.expiry || expiry || '';
-        var $expiry = $('#stock-chain-expiry');
         if (!expiry || $expiry.data('symbol') !== symbol) {
             $expiry.empty();
             expiries.forEach(function(item) {
@@ -167,6 +192,7 @@ function loadStockOptionChain(symbol, expiry) {
         } else {
             $expiry.val(selectedExpiry);
         }
+        $expiry.prop('disabled', false);
         $('#stock-chain-summary').text(
             'Underlying: ' + chainNumber(d.underlying_price) +
             ' | Expiry: ' + (selectedExpiry || '—') +
@@ -197,6 +223,10 @@ function loadStockOptionChain(symbol, expiry) {
     }).fail(function(xhr) {
         if (requestId !== stockChainRequestId) return;
         var detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Broker option chain unavailable';
+        if ($expiry.data('symbol') !== symbol) {
+            $expiry.empty().removeData('symbol');
+        }
+        $expiry.prop('disabled', !$expiry.data('symbol'));
         $('#stock-chain-status').text('WAIT — ' + detail);
         $('#stock-chain-rows').html('<tr><td colspan="9" style="text-align:center;">DATA UNAVAILABLE — no fallback values displayed</td></tr>');
     });
@@ -205,7 +235,7 @@ function loadStockOptionChain(symbol, expiry) {
 function hideStockOptionChain() {
     stockChainRequestId++;
     $('#stock-option-chain-panel').hide();
-    $('#stock-chain-expiry').empty().removeData('symbol');
+    $('#stock-chain-expiry').empty().removeData('symbol').prop('disabled', false);
 }
 
 function pctBadge(v) {
