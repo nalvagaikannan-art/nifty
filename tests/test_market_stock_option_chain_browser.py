@@ -75,6 +75,12 @@ def _run_browser(chain_symbol):
             "expiry_values": page.locator("#stock-chain-expiry option").all_text_contents(),
             "rows": page.locator("#stock-chain-rows").inner_text(),
         }
+        assert diagnostics["page_errors"] == [], (
+            "Unexpected browser page errors: " + json.dumps(diagnostics, indent=2)
+        )
+        assert diagnostics["console_errors"] == [], (
+            "Unexpected browser console errors: " + json.dumps(diagnostics, indent=2)
+        )
         browser.close()
         return result
 
@@ -146,7 +152,8 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
         page.evaluate("""() => {
             window.__spotRequests[1].deferred.resolve({
                 price: 22222, change: 1.25, high: 22300, low: 22000,
-                open: 22100, prev_close: 21950, indicators: {}
+                open: 22100, prev_close: 21950,
+                indicators: {rsi: 62.4, macd: 125.5, support: 21800, resistance: 22600}
             });
         }""")
         page.wait_for_function("() => document.querySelector('#spot-price').textContent === '22,222'")
@@ -157,6 +164,19 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
             });
         }""")
         page.wait_for_timeout(100)
-        assert page.locator("#spot-price").inner_text() == "22,222"
+        # Every spot statistic and technical indicator must remain from BANKNIFTY.
+        expected_values = {
+            "#spot-price": "22,222",
+            "#spot-high": "22,300",
+            "#spot-low": "22,000",
+            "#spot-open": "22,100",
+            "#spot-prev": "21,950",
+            "#tech-rsi": "62.4",
+            "#tech-macd": "125.50",
+            "#tech-support": "21,800",
+            "#tech-resist": "22,600",
+        }
+        for selector, expected in expected_values.items():
+            assert page.locator(selector).inner_text() == expected, selector
         assert "1.25%" in page.locator("#spot-change").inner_text()
         browser.close()
