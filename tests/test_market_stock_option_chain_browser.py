@@ -108,7 +108,7 @@ def test_market_stock_chain_browser_expiry_and_symbol_guard(chain_symbol, expect
         assert result["status"].startswith(expected)
         assert result["expiry_disabled"] is False
         assert "2026-12-31" in result["expiry_values"]
-        assert "1500" in result["rows"]
+        assert "1,500" in result["rows"]
     else:
         assert expected in result["status"]
         assert result["expiry_disabled"] is True
