@@ -274,7 +274,7 @@ def test_market_spot_browser_preserves_zero_and_marks_missing(spot_payload, expe
                 ([selector, value]) =>
                     document.querySelector(selector)?.textContent.trim() === value
             )""",
-            expected,
+            arg=expected,
         )
         for selector, value in expected.items():
             actual = page.locator(selector).inner_text()
