@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - qa/market-stock-chain-browser-harness-20261202
+      - nifty-pro-qa
+  pull_request:
+    branches:
+      - nifty-pro-qa
 
 permissions:
   contents: read
