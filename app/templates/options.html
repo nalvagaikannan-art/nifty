@@ -163,13 +163,21 @@
             return;
         }
 
-        const underlying = Number.isFinite(Number(chain.underlying_price)) ? Number(chain.underlying_price) : 0;
-        let atmStrike = rows[0].strikePrice;
+        const underlyingValue = chain.underlying_price;
+        const underlying = Number(underlyingValue);
+        // A missing/empty/non-positive spot cannot establish an ATM strike.
+        const hasUsableUnderlying = underlyingValue !== null &&
+            underlyingValue !== undefined && underlyingValue !== '' &&
+            Number.isFinite(underlying) && underlying > 0;
+        let atmStrike = null;
         let minDiff = Infinity;
-        rows.forEach(r => {
-            const diff = Math.abs(Number(r.strikePrice) - underlying);
-            if (diff < minDiff) { minDiff = diff; atmStrike = r.strikePrice; }
-        });
+        if (hasUsableUnderlying) {
+            atmStrike = rows[0].strikePrice;
+            rows.forEach(r => {
+                const diff = Math.abs(Number(r.strikePrice) - underlying);
+                if (diff < minDiff) { minDiff = diff; atmStrike = r.strikePrice; }
+            });
+        }
 
         const ceMaxStrike = Number(oi.ce_max_oi_strike) || 0;
         const peMaxStrike = Number(oi.pe_max_oi_strike) || 0;
@@ -177,7 +185,7 @@
         rows.forEach(row => {
             const ce = row.CE || {};
             const pe = row.PE || {};
-            const isAtm = Number(row.strikePrice) === Number(atmStrike);
+            const isAtm = hasUsableUnderlying && Number(row.strikePrice) === Number(atmStrike);
             const isCeMax = Number(row.strikePrice) === ceMaxStrike;
             const isPeMax = Number(row.strikePrice) === peMaxStrike;
             const tr = $('<tr>').toggleClass('atm-row', isAtm);
