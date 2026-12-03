@@ -170,7 +170,7 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
                 open: 11150, prev_close: 11300, indicators: {}
             });
         }""")
-        page.wait_for_timeout(100)
+        # jQuery Deferred resolution invokes the registered callback synchronously.
         # Every spot statistic and technical indicator must remain from BANKNIFTY.
         expected_values = {
             "#spot-price": "22,222",
