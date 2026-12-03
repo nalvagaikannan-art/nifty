@@ -150,6 +150,9 @@ def test_option_chain_browser_preserves_zero_and_marks_missing_values():
         assert cells.nth(4).inner_text() == "0"
         assert cells.nth(5).inner_text() == "--"
         assert cells.nth(6).inner_text() == "0.0"
+        # Missing Max OI values must not be coerced to strike zero and highlighted.
+        assert cells.nth(0).evaluate("(el) => el.style.color") == ""
+        assert cells.nth(8).evaluate("(el) => el.style.color") == ""
     finally:
         browser.close()
         playwright.stop()
