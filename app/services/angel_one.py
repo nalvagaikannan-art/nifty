@@ -19,6 +19,7 @@ import asyncio
 from contextvars import ContextVar
 import json
 import logging
+import math
 import random
 import re
 import time
@@ -33,6 +34,23 @@ from app.services.options_greeks import implied_volatility_from_price
 from app.utils.helpers import days_to_expiry
 
 logger = logging.getLogger(__name__)
+
+
+def _optional_quote_float(quote: Dict, *keys: str) -> Optional[float]:
+    """Return a broker quote value without converting missing/invalid data to zero."""
+    if not isinstance(quote, dict):
+        return None
+    for key in keys:
+        value = quote.get(key)
+        if value is None or value == "":
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            return number
+    return None
 
 
 def _normalize_expiry(e: str) -> str:
@@ -2380,12 +2398,12 @@ class AngelOneSession:
                 "totalSellQuantity":   safe_float(q.get("totSellQuan", 0)),
                 "exchangeFeedTime":    q.get("exchFeedTime"),
                 "exchangeTradeTime":   q.get("exchTradeTime"),
-                "openInterest":         safe_float(q.get("opnInterest", q.get("openInterest", 0))),
-                "changeinOpenInterest": safe_float(q.get("opnInterestChange", 0)),
-                "lastPrice":            safe_float(q.get("ltp", 0)),
+                "openInterest":         _optional_quote_float(q, "opnInterest", "openInterest"),
+                "changeinOpenInterest": _optional_quote_float(q, "opnInterestChange"),
+                "lastPrice":            _optional_quote_float(q, "ltp"),
                 "change":               safe_float(q.get("netChange", 0)),
                 "impliedVolatility":    chain_iv,
-                "totalTradedVolume":    safe_float(q.get("tradeVolume", 0)),
+                "totalTradedVolume":    _optional_quote_float(q, "tradeVolume"),
             }
             row = strike_map.setdefault(strike, {"strikePrice": strike, "expiryDate": chosen_expiry})
             row[opt_type] = leg

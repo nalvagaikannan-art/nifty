@@ -1,0 +1,37 @@
+from pathlib import Path
+
+
+MARKET_TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "templates" / "market.html"
+
+
+def test_stock_market_page_exposes_ce_pe_chain_panel_and_expiry_selector():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert 'id="stock-option-chain-panel"' in source
+    assert 'id="stock-chain-expiry"' in source
+    assert 'id="stock-chain-rows"' in source
+    assert "loadStockOptionChain(curSym)" in source
+    assert "loadStockOptionChain(curSym, this.value)" in source
+
+
+def test_stock_chain_uses_existing_market_api_and_provider_fields():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "'/api/market/option-chain/'" in source
+    for field in ("all_expiries", "underlying_price", "data_source",
+                  "live_option_data_source", "live_option_ticks_merged",
+                  "strikePrice", "openInterest", "changeinOpenInterest",
+                  "totalTradedVolume", "lastPrice"):
+        assert field in source
+
+
+def test_missing_option_values_are_not_fabricated_as_zero():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "return '—';" in source
+    assert "DATA UNAVAILABLE — no fallback values displayed" in source
+    assert "Number(value)" in source
+
+
+def test_index_tabs_hide_stock_chain_and_clear_stock_selection():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    assert "hideStockOptionChain();" in source
+    assert "$('#market-stock-select').val('');" in source
+    assert "stockChainRequestId++;" in source
