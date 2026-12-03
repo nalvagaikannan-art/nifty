@@ -153,3 +153,41 @@ def test_option_chain_browser_preserves_zero_and_marks_missing_values():
     finally:
         browser.close()
         playwright.stop()
+
+@pytest.mark.parametrize(
+    "underlying,expected_display",
+    [
+        (None, "--"),
+        ("", "--"),
+        (0, "0.00"),
+        ("not-a-number", "--"),
+    ],
+)
+def test_option_chain_browser_does_not_mark_atm_without_usable_underlying(underlying, expected_display):
+    playwright, browser, page = _page()
+    try:
+        page.evaluate(
+            """(underlying) => {
+                currentSymbol = 'NIFTY';
+                optionChainRequestId = 9;
+                renderChain({
+                    symbol: 'NIFTY',
+                    expiry: '2026-12-31',
+                    all_expiries: [],
+                    underlying_price: underlying,
+                    pcr: 1,
+                    max_pain: 100,
+                    oi_summary: {},
+                    data: [
+                        {strikePrice: 100, CE: {lastPrice: 1}, PE: {lastPrice: 2}},
+                        {strikePrice: 200, CE: {lastPrice: 3}, PE: {lastPrice: 4}},
+                    ],
+                }, 'NIFTY', 9);
+            }""",
+            underlying,
+        )
+        assert page.locator("#underlying-price").inner_text() == expected_display
+        assert page.locator("#option-chain-body tr.atm-row").count() == 0
+    finally:
+        browser.close()
+        playwright.stop()
