@@ -268,13 +268,16 @@ def test_market_spot_browser_preserves_zero_and_marks_missing(spot_payload, expe
             "(payload) => window.__spotRequests[0].deferred.resolve(payload)",
             spot_payload,
         )
-        page.wait_for_function("() => document.querySelector('#spot-price').textContent !== '--' || window.__spotRequests.length > 0")
-        # Wait for the deferred callback to paint all fields.
-        page.wait_for_timeout(50)
+        # Wait until the deferred callback has painted every expected field.
+        page.wait_for_function(
+            """(expected) => Object.entries(expected).every(
+                ([selector, value]) =>
+                    document.querySelector(selector)?.textContent.trim() === value
+            )""",
+            expected,
+        )
         for selector, value in expected.items():
             actual = page.locator(selector).inner_text()
-            if selector == "#spot-change":
-                actual = page.locator(selector).inner_text().replace("▲", "▲").strip()
             assert actual == value, f"{selector}: expected {value!r}, got {actual!r}"
         assert diagnostics["page_errors"] == [], (
             "Unexpected browser page errors: " + json.dumps(diagnostics, indent=2)
