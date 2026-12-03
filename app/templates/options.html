@@ -179,15 +179,23 @@
             });
         }
 
-        const ceMaxStrike = Number(oi.ce_max_oi_strike) || 0;
-        const peMaxStrike = Number(oi.pe_max_oi_strike) || 0;
+        const ceMaxStrikeValue = oi.ce_max_oi_strike;
+        const peMaxStrikeValue = oi.pe_max_oi_strike;
+        const ceMaxStrike = Number(ceMaxStrikeValue);
+        const peMaxStrike = Number(peMaxStrikeValue);
+        const hasCeMaxStrike = ceMaxStrikeValue !== null &&
+            ceMaxStrikeValue !== undefined && ceMaxStrikeValue !== '' &&
+            Number.isFinite(ceMaxStrike) && ceMaxStrike > 0;
+        const hasPeMaxStrike = peMaxStrikeValue !== null &&
+            peMaxStrikeValue !== undefined && peMaxStrikeValue !== '' &&
+            Number.isFinite(peMaxStrike) && peMaxStrike > 0;
         const body = $('#option-chain-body').empty();
         rows.forEach(row => {
             const ce = row.CE || {};
             const pe = row.PE || {};
             const isAtm = hasUsableUnderlying && Number(row.strikePrice) === Number(atmStrike);
-            const isCeMax = Number(row.strikePrice) === ceMaxStrike;
-            const isPeMax = Number(row.strikePrice) === peMaxStrike;
+            const isCeMax = hasCeMaxStrike && Number(row.strikePrice) === ceMaxStrike;
+            const isPeMax = hasPeMaxStrike && Number(row.strikePrice) === peMaxStrike;
             const tr = $('<tr>').toggleClass('atm-row', isAtm);
             tr.append(
                 $('<td>').text(fmt(ce.openInterest)),
