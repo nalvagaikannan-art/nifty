@@ -193,3 +193,93 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
             "Unexpected browser console errors: " + json.dumps(diagnostics, indent=2)
         )
         browser.close()
+
+
+
+@pytest.mark.parametrize(
+    "spot_payload,expected",
+    [
+        (
+            {
+                "price": 0, "change": 0, "high": 0, "low": 0, "open": 0,
+                "prev_close": 0,
+                "indicators": {"rsi": 0, "macd": 0, "support": 0, "resistance": 0},
+            },
+            {
+                "#spot-price": "0", "#spot-change": "▲ 0.00%", "#spot-high": "0",
+                "#spot-low": "0", "#spot-open": "0", "#spot-prev": "0",
+                "#tech-rsi": "0", "#tech-macd": "0", "#tech-support": "0",
+                "#tech-resist": "0",
+            },
+        ),
+        (
+            {
+                "price": None, "change": None, "high": None, "open": "",
+                "indicators": {"rsi": None, "macd": "", "support": None},
+            },
+            {
+                "#spot-price": "--", "#spot-change": "--", "#spot-high": "--",
+                "#spot-low": "--", "#spot-open": "--", "#spot-prev": "--",
+                "#tech-rsi": "--", "#tech-macd": "--", "#tech-support": "--",
+                "#tech-resist": "--",
+            },
+        ),
+    ],
+    ids=["real-zero-values", "null-empty-and-missing-values"],
+)
+def test_market_spot_browser_preserves_zero_and_marks_missing(spot_payload, expected):
+    assert JQUERY.exists(), "Install npm jquery before running browser QA"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        diagnostics = {"page_errors": [], "console_errors": []}
+        page.on("pageerror", lambda error: diagnostics["page_errors"].append(str(error)))
+        page.on(
+            "console",
+            lambda msg: diagnostics["console_errors"].append(msg.text)
+            if msg.type == "error" else None,
+        )
+        page.route(
+            "**/api/**",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json", body="{}"
+            ),
+        )
+        page.set_content(HTML)
+        page.add_script_tag(path=str(JQUERY))
+        page.evaluate("""() => {
+            window.__spotRequests = [];
+            const originalGet = $.get;
+            $.get = function(url, ...args) {
+                if (String(url).includes('/api/market/spot/')) {
+                    const deferred = $.Deferred();
+                    const xhr = deferred.promise();
+                    xhr.readyState = 1;
+                    xhr.abort = function() {};
+                    window.__spotRequests.push({deferred, xhr, url});
+                    return xhr;
+                }
+                return originalGet.call(this, url, ...args);
+            };
+        }""")
+        page.add_script_tag(content=_page_payload())
+        page.wait_for_function("() => window.__spotRequests.length >= 1")
+        page.evaluate(
+            "(payload) => window.__spotRequests[0].deferred.resolve(payload)",
+            spot_payload,
+        )
+        page.wait_for_function("() => document.querySelector('#spot-price').textContent !== '--' || window.__spotRequests.length > 0")
+        # Wait for the deferred callback to paint all fields.
+        page.wait_for_timeout(50)
+        for selector, value in expected.items():
+            actual = page.locator(selector).inner_text()
+            if selector == "#spot-change":
+                actual = page.locator(selector).inner_text().replace("▲", "▲").strip()
+            assert actual == value, f"{selector}: expected {value!r}, got {actual!r}"
+        assert diagnostics["page_errors"] == [], (
+            "Unexpected browser page errors: " + json.dumps(diagnostics, indent=2)
+        )
+        assert diagnostics["console_errors"] == [], (
+            "Unexpected browser console errors: " + json.dumps(diagnostics, indent=2)
+        )
+        browser.close()
