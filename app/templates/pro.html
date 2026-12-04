@@ -177,7 +177,9 @@
     if(!commodity)return;
     $('mcx-result').textContent='Analysis ஏற்றுகிறது…';
     try{
-      const d=await mcxApi('/futures/'+encodeURIComponent(commodity)+'/analysis');
+      const selected=$('mcx-contract').value;
+      const suffix=selected?'?contract_symbol='+encodeURIComponent(selected):'';
+      const d=await mcxApi('/futures/'+encodeURIComponent(commodity)+'/analysis'+suffix);
       const q=d.quote||{}, a=d.analysis||{}, k=d.contract||{};
       $('mcx-result').innerHTML=
         '<div class="pro-row"><span class="pro-chip">Contract '+esc(k.tradingsymbol)+'</span><span class="pro-chip">Expiry '+esc(k.expiry)+'</span><span class="pro-chip">LTP ₹'+num(q.ltp)+'</span><span class="pro-chip">Candles '+esc(d.candle_count)+'</span><span class="pro-chip">Mode '+esc(d.mode)+'</span></div>'+
