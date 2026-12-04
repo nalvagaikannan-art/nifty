@@ -787,7 +787,7 @@ class AngelOneSession:
                 "tradingsymbol": symbol, "expiry": expiry.isoformat(),
                 "tick_size": tick_size, "lot_size": lot_size, "instrumenttype": "FUTCOM"}
 
-    async def _resolve_mcx_futures_token(self, commodity: str = "GOLDPETAL") -> Optional[Dict]:
+    async def _resolve_mcx_futures_token(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
         """Resolve an exact-name MCX FUTCOM contract; GOLDPETAL remains expiry-pinned."""
         key = str(commodity or "").strip().upper()
         if not re.fullmatch(r"[A-Z0-9]{2,24}", key):
@@ -802,6 +802,9 @@ class AngelOneSession:
                 contracts.append(item)
         if key == "GOLDPETAL":
             contracts = [c for c in contracts if c["tradingsymbol"] == self.MCX_PILOT_SYMBOLS[key]]
+        if tradingsymbol:
+            wanted = str(tradingsymbol).strip().upper()
+            contracts = [c for c in contracts if c["tradingsymbol"] == wanted]
         if not contracts:
             return None
         contracts.sort(key=lambda item: (item["expiry"], item["tradingsymbol"]))
@@ -866,9 +869,9 @@ class AngelOneSession:
         return {"exchange": "MCX", "source": "angel_one_instrument_master",
                 "available": bool(result), "commodities": result}
 
-    async def get_mcx_futures_ltp(self, commodity: str = "GOLDPETAL") -> Optional[Dict]:
+    async def get_mcx_futures_ltp(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
         """Fetch Angel One MCX LTP with a short per-contract cache."""
-        info = await self._resolve_mcx_futures_token(commodity)
+        info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
         if not info:
             return None
         cache_key = info["token"]
@@ -989,10 +992,10 @@ class AngelOneSession:
 
     async def get_mcx_futures_candle_data(
         self, commodity: str = "GOLDPETAL", interval: str = "FIVE_MINUTE",
-        from_date: str = "", to_date: str = "",
+        from_date: str = "", to_date: str = "", tradingsymbol: Optional[str] = None,
     ) -> List[Dict]:
         """Fetch MCX FUTCOM candles only, with bounded history and short caching."""
-        info = await self._resolve_mcx_futures_token(commodity)
+        info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
         if not info:
             raise AngelOneError(f"No active MCX FUTCOM contract found for {commodity}")
         current_ist = now_ist()
