@@ -5,6 +5,7 @@ on:
     branches:
       - qa/market-stock-chain-browser-harness-20261202
       - nifty-pro-qa
+      - unified-app-worktree
   pull_request:
     branches:
       - nifty-pro-qa
