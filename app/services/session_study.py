@@ -1,3 +1,4 @@
+from app.utils.expiry import expiry_matches
 from datetime import datetime, timedelta, timezone, time
 from statistics import median
 from typing import Dict, List, Optional, Tuple
@@ -215,7 +216,7 @@ async def compute_session_study(
         if contracts:
             filters = [
                 and_(
-                    OptionData.expiry == expiry,
+                    expiry_matches(OptionData.expiry, expiry),
                     OptionData.strike == strike,
                     OptionData.option_type == opt,
                 )
@@ -459,6 +460,7 @@ async def compute_session_study(
             "session_close_window": "15:20-15:30 IST",
             "option_exit_window": "15:40 IST ± 10 minutes",
         },
+        "daily_profiles": daily_profiles,
         "market_days": market_days,
         "opening_profile": _opening_profile(daily_profiles),
         "closing_window": {

@@ -8,6 +8,7 @@ from app.database import Base
 from app.models import (
     DailySignalLedger,
     ForwardPaperOutcome,
+    ShadowPaperOutcome,
     MarketData,
     OptionQuoteHistory,
 )
@@ -439,6 +440,18 @@ async def test_outcome_scheduler_runs_even_if_market_closed(monkeypatch):
             "session_unavailable_rows": 0,
         }
 
+    async def fake_process_shadow_paper_outcomes():
+        processor_calls.append("shadow")
+        return {
+            "ledger_rows_seen": 0,
+            "eligible_entries": 0,
+            "outcome_rows_created": 0,
+            "outcome_rows_updated": 0,
+            "pending_rows": 0,
+            "matured_rows": 0,
+            "session_unavailable_rows": 0,
+        }
+
     async def controlled_sleep(seconds):
         sleep_calls.append(seconds)
         # Allow startup delay and one complete grading iteration, then stop.
@@ -450,15 +463,215 @@ async def test_outcome_scheduler_runs_even_if_market_closed(monkeypatch):
         "process_forward_paper_outcomes",
         fake_process_forward_paper_outcomes,
     )
+    monkeypatch.setattr(
+        outcome_service,
+        "process_shadow_paper_outcomes",
+        fake_process_shadow_paper_outcomes,
+    )
     monkeypatch.setattr(history_collector.asyncio, "sleep", controlled_sleep)
 
     with pytest.raises(asyncio.CancelledError):
         await history_collector.run_periodic_forward_paper_outcomes()
 
-    assert processor_calls == [True]
+    assert processor_calls == [True, "shadow"]
     assert sleep_calls[0] == history_collector.PAPER_OUTCOME_GRADING_START_DELAY_SEC
     assert sleep_calls[1] == pytest.approx(
         history_collector.PAPER_OUTCOME_GRADING_INTERVAL_SEC,
         abs=0.01,
     )
 
+
+
+@pytest.mark.asyncio
+async def test_shadow_processor_captures_confirmed_buy_only_for_all_symbols(
+    outcome_session,
+):
+    event = datetime(2026, 10, 27, 4, 0)
+    cases = [
+        (symbol, action, "CONFIRMED_CALL" if action.endswith("CE") else "CONFIRMED_PUT")
+        for symbol in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+        for action in ("BUY CE", "SELL CE", "BUY PE", "SELL PE")
+    ]
+
+    async with outcome_session() as session:
+        for symbol, action, lifecycle in cases:
+            session.add(_entry_row(symbol, action, lifecycle, event, eligible=True))
+        await session.commit()
+
+    result = await outcomes.process_shadow_paper_outcomes(
+        now=event + timedelta(minutes=70)
+    )
+    assert result["eligible_entries"] == 8
+    assert result["outcome_rows_created"] == 40
+    assert result["matured_rows"] == 40
+
+    async with outcome_session() as session:
+        rows = (
+            await session.execute(select(ShadowPaperOutcome))
+        ).scalars().all()
+        approved_rows = (
+            await session.execute(select(ForwardPaperOutcome))
+        ).scalars().all()
+
+    assert len(rows) == 40
+    assert len(approved_rows) == 0
+    assert {row.details["entry_classification"] for row in rows} == {
+        "CONFIRMED_SHADOW"
+    }
+    assert all(row.details["actual_trade"] is False for row in rows)
+
+    repeated = await outcomes.process_shadow_paper_outcomes(
+        now=event + timedelta(minutes=70)
+    )
+    assert repeated["outcome_rows_created"] == 0
+    assert repeated["outcome_rows_updated"] == 0
+    assert repeated["terminal_rows_skipped"] == 40
+
+
+@pytest.mark.asyncio
+async def test_shadow_processor_rejects_lifecycle_action_mismatch(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    entry = _entry_row("NIFTY", "BUY CE", "CONFIRMED_CALL", event)
+    entry.entry_snapshot["strategy_decision"]["lifecycle"] = "CONFIRMED_PUT"
+
+    async with outcome_session() as session:
+        session.add(entry)
+        await session.commit()
+
+    result = await outcomes.process_shadow_paper_outcomes(
+        now=event + timedelta(minutes=70)
+    )
+    assert result["eligible_entries"] == 0
+    assert result["outcome_rows_created"] == 0
+
+    async with outcome_session() as session:
+        count = await session.scalar(
+            select(__import__("sqlalchemy").func.count())
+            .select_from(ShadowPaperOutcome)
+        )
+    assert count == 0
+
+
+async def _grade_sampled_sl_fixture(
+    session, event, target, sample_end, quotes
+):
+    entry = _entry_row(
+        "NIFTY", "BUY CE", "CONFIRMED_CALL", event
+    )
+    session.add(entry)
+    await session.flush()
+
+    outcome = ForwardPaperOutcome(
+        ledger_id=entry.id,
+        symbol="NIFTY",
+        horizon_minutes=30,
+        event_timestamp=event,
+        target_timestamp=target,
+        status="pending",
+        status_reason="QA pending",
+    )
+    session.add(outcome)
+    for quote in quotes:
+        session.add(quote)
+    await session.flush()
+
+    await outcomes._grade_matured_horizon(
+        session,
+        entry,
+        outcome,
+        event,
+        target,
+        event + timedelta(hours=6),
+        sample_end,
+        sample_end=sample_end,
+    )
+    return outcome
+
+
+@pytest.mark.asyncio
+async def test_sampled_sl_uses_full_window_after_target_quote(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    target = event + timedelta(minutes=30)
+    sample_end = target + timedelta(minutes=10)
+
+    async with outcome_session() as session:
+        outcome = await _grade_sampled_sl_fixture(
+            session,
+            event,
+            target,
+            sample_end,
+            [
+                _quote("NIFTY", event + timedelta(minutes=25), 105),
+                _quote("NIFTY", target, 106),
+                _quote("NIFTY", target + timedelta(minutes=5), 70),
+            ],
+        )
+
+        barrier = outcome.details["sampled_barrier_outcome"]
+        assert outcome.option_target_ltp == 106
+        assert barrier["status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+        assert barrier["stop_loss_sampled_price"] == 70
+        assert barrier["stop_loss_at"] == (
+            target + timedelta(minutes=5)
+        ).isoformat() + "Z"
+
+        # MFE/MAE remain bounded by the selected target quote.
+        assert outcome.mfe_pct == pytest.approx(6.0)
+        assert outcome.mae_pct == pytest.approx(5.0)
+        assert outcome.details["sampled_sl_window_complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_sampled_sl_runs_when_target_window_has_no_quote(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    target = event + timedelta(minutes=30)
+    sample_end = target + timedelta(minutes=10)
+
+    async with outcome_session() as session:
+        outcome = await _grade_sampled_sl_fixture(
+            session,
+            event,
+            target,
+            sample_end,
+            [
+                # This quote is before the target quote search window (+20m),
+                # but inside the full sampled SL window.
+                _quote("NIFTY", event + timedelta(minutes=5), 70),
+            ],
+        )
+
+        barrier = outcome.details["sampled_barrier_outcome"]
+        assert outcome.option_target_ltp is None
+        assert barrier["status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+        assert barrier["stop_loss_sampled_price"] == 70
+        assert outcome.details["sampled_sl_window_complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_sampled_sl_truncation_does_not_claim_stop_not_touched(
+    outcome_session, monkeypatch
+):
+    event = datetime(2026, 10, 27, 4, 0)
+    target = event + timedelta(minutes=30)
+    sample_end = target + timedelta(minutes=10)
+    monkeypatch.setattr(outcomes, "MAX_QUOTES_PER_CONTRACT", 2)
+
+    async with outcome_session() as session:
+        outcome = await _grade_sampled_sl_fixture(
+            session,
+            event,
+            target,
+            sample_end,
+            [
+                _quote("NIFTY", event + timedelta(minutes=1), 99),
+                _quote("NIFTY", event + timedelta(minutes=2), 98),
+                _quote("NIFTY", event + timedelta(minutes=3), 97),
+            ],
+        )
+
+        barrier = outcome.details["sampled_barrier_outcome"]
+        assert barrier["status"] == "SAMPLE_WINDOW_TRUNCATED"
+        assert barrier["reason"] == (
+            "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
+        )
+        assert outcome.details["sampled_sl_window_complete"] is False

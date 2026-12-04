@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import engine, Base
+import app.models  # noqa: F401 — register ORM tables before create_all
 from app.api.routes import dashboard, market, options, analysis, angel, positions, strategy, market_intel, accuracy
 from app.api.routes import settings as settings_routes
 from app.api.routes import paper_trade as paper_trade_routes
@@ -17,7 +18,11 @@ from app.services.market_analyzer import MarketAnalyzer, _snapshot_persistence_e
 from app.services.history_collector import (
     run_periodic_collection,
     run_periodic_live_market_snapshots,
+    run_periodic_option_chain_snapshots,
+    run_periodic_paper_capture,
+    run_periodic_forward_paper_outcomes,
 )
+from app.services.daily_closing_report import run_daily_closing_report
 from app.exceptions import MarketDataError, AIProviderError
 from app.middleware.rate_limit import RateLimitMiddleware
 import logging
@@ -63,6 +68,24 @@ async def lifespan(app: FastAPI):
     # browser/API request is active and adds no broker REST calls.
     app.state.live_market_snapshot_task = asyncio.create_task(
         run_periodic_live_market_snapshots()
+    )
+
+    # Capture option chains independently of browser/API traffic.
+    app.state.option_chain_snapshot_task = asyncio.create_task(
+        run_periodic_option_chain_snapshots(app.state.market_analyzer)
+    )
+    # Prospective paper observation uses the shared strategy route.
+    app.state.paper_capture_task = asyncio.create_task(
+        run_periodic_paper_capture(app.state.market_analyzer)
+    )
+    # Grades persisted forward observations; it never places orders.
+    app.state.forward_paper_outcome_task = asyncio.create_task(
+        run_periodic_forward_paper_outcomes()
+    )
+
+    # Daily aggregate report after the NSE closing and option-exit windows.
+    app.state.daily_closing_report_task = asyncio.create_task(
+        run_daily_closing_report()
     )
     # FIX (2026-08-21): Angel One's option-chain/futures-premium calls both
     # need the ~15-30MB instrument master file (see angel_one._ensure_
@@ -148,6 +171,30 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
+    app.state.option_chain_snapshot_task.cancel()
+    try:
+        await app.state.option_chain_snapshot_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.paper_capture_task.cancel()
+    try:
+        await app.state.paper_capture_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.forward_paper_outcome_task.cancel()
+    try:
+        await app.state.forward_paper_outcome_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.daily_closing_report_task.cancel()
+    try:
+        await app.state.daily_closing_report_task
+    except asyncio.CancelledError:
+        pass
+
     if app.state.angel_warmup_task and not app.state.angel_warmup_task.done():
         app.state.angel_warmup_task.cancel()
         try:
@@ -156,7 +203,11 @@ async def lifespan(app: FastAPI):
             pass
     # Stop Angel WebSocket before closing the REST/data services.
     try:
-        angel_live_feed.stop()
+        stop_completed = await asyncio.to_thread(angel_live_feed.stop)
+        if not stop_completed:
+            logger.warning(
+                "Angel live feed shutdown returned with worker threads still active"
+            )
     except Exception as e:
         logger.warning("Angel live feed shutdown failed: %s", e)
 
@@ -290,3 +341,8 @@ async def accuracy_page(request: Request):
 @app.get("/positions")
 async def positions_page(request: Request):
     return templates.TemplateResponse("positions.html", {"request": request})
+
+# CALL_TRACKER_PAGE_20261026
+@app.get("/call-tracker")
+async def call_tracker_page(request: Request):
+    return templates.TemplateResponse("call-tracker.html", {"request": request})

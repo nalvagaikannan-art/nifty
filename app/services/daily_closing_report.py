@@ -1,0 +1,167 @@
+"""Daily NSE closing report; observational only, no broker actions."""
+import asyncio
+import logging
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+
+from app.database import AsyncSessionLocal
+from app.models import AnalysisResult, MarketData
+
+logger = logging.getLogger(__name__)
+IST = ZoneInfo("Asia/Kolkata")
+UTC = timezone.utc
+SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+REPORT_TYPE = "daily_closing_report"
+_REPORT_LOCK = asyncio.Lock()
+
+
+def _utc_naive(value):
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+async def _has_session_data(report_date):
+    start_ist = datetime.combine(report_date, time(9, 15), tzinfo=IST)
+    end_ist = datetime.combine(report_date, time(15, 30), tzinfo=IST)
+    start_utc = _utc_naive(start_ist)
+    end_utc = _utc_naive(end_ist)
+
+    async with AsyncSessionLocal() as session:
+        count = await session.scalar(
+            select(func.count(MarketData.id))
+            .where(MarketData.timestamp >= start_utc)
+            .where(MarketData.timestamp <= end_utc)
+            .where(MarketData.symbol.in_(SYMBOLS))
+        )
+    return int(count or 0)
+
+
+async def _existing_report(report_date):
+    async with AsyncSessionLocal() as session:
+        rows = (
+            await session.execute(
+                select(AnalysisResult)
+                .where(AnalysisResult.symbol == "ALL")
+                .where(AnalysisResult.analysis_type == REPORT_TYPE)
+                .order_by(AnalysisResult.id.desc())
+                .limit(30)
+            )
+        ).scalars().all()
+
+    for row in rows:
+        result = row.result if isinstance(row.result, dict) else {}
+        if result.get("report_date_ist") == report_date.isoformat():
+            return True
+    return False
+
+
+async def generate_daily_closing_report(now=None):
+    now = now or datetime.now(IST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=IST)
+    now = now.astimezone(IST)
+    report_date = now.date()
+
+    if await _has_session_data(report_date) == 0:
+        return {"status": "no_session_data", "report_date_ist": report_date.isoformat()}
+
+    async with _REPORT_LOCK:
+        if await _existing_report(report_date):
+            return {"status": "already_exists", "report_date_ist": report_date.isoformat()}
+
+        from app.services.ledger_performance import compute_ledger_performance
+        from app.services.session_study import compute_session_study
+
+        symbols = {}
+        for symbol in SYMBOLS:
+            item = {"symbol": symbol}
+            try:
+                study = await compute_session_study(symbol, days=30)
+                item["session_study"] = study
+                profiles = study.get("daily_profiles", [])
+                # Existing service exposes its daily profile via the study result
+                # when available; summary metrics remain preserved regardless.
+                item["latest_session_profile"] = next(
+                    (
+                        profile for profile in reversed(profiles)
+                        if profile.get("session_date") == report_date.isoformat()
+                    ),
+                    None,
+                )
+            except Exception as exc:
+                logger.exception("Daily report session study failed for %s", symbol)
+                item["session_study_error"] = str(exc)
+
+            try:
+                item["ledger_performance"] = await compute_ledger_performance(
+                    symbol, days=15, horizon_minutes=60
+                )
+            except Exception as exc:
+                logger.exception("Daily report ledger performance failed for %s", symbol)
+                item["ledger_performance_error"] = str(exc)
+
+            item["status"] = (
+                "ok"
+                if "session_study" in item and "ledger_performance" in item
+                else "partial"
+            )
+            symbols[symbol] = item
+
+        payload = {
+            "report_type": REPORT_TYPE,
+            "report_date_ist": report_date.isoformat(),
+            "generated_at_ist": now.isoformat(),
+            "timezone": "Asia/Kolkata",
+            "market_session": "09:15-15:30 IST",
+            "option_exit_window_completed_before_generation": True,
+            "symbols": symbols,
+            "data_basis": {
+                "session_study_days": 30,
+                "ledger_performance_days": 15,
+                "ledger_horizon_minutes": 60,
+                "execution": "read_only_observation; no broker orders",
+            },
+        }
+
+        async with AsyncSessionLocal() as session:
+            session.add(
+                AnalysisResult(
+                    symbol="ALL",
+                    analysis_type=REPORT_TYPE,
+                    result=payload,
+                )
+            )
+            await session.commit()
+
+        logger.info(
+            "Daily closing report saved: date=%s symbols=%s",
+            report_date.isoformat(),
+            ",".join(SYMBOLS),
+        )
+        return {"status": "created", "report_date_ist": report_date.isoformat()}
+
+
+async def run_daily_closing_report():
+    """Check once a minute; create one report after 15:45 IST on weekdays."""
+    attempted_date = None
+    while True:
+        now = datetime.now(IST)
+        if (
+            now.weekday() < 5
+            and now.time() >= time(15, 45)
+            and now.time() < time(18, 0)
+            and attempted_date != now.date()
+        ):
+            try:
+                result = await generate_daily_closing_report(now)
+                logger.info("Daily closing report scheduler: %s", result)
+                if result.get("status") in {"created", "already_exists"}:
+                    attempted_date = now.date()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Daily closing report generation failed")
+        if now.time() >= time(18, 0):
+            attempted_date = now.date()
+        await asyncio.sleep(60)
