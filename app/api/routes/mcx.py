@@ -5,7 +5,7 @@ No endpoint in this module places, previews, or submits broker orders.
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_angel_session
 from app.services.angel_one import AngelOneAuthError, AngelOneError, AngelOneSession
@@ -60,9 +60,10 @@ async def mcx_futures_contracts(
 @router.get("/futures/{commodity}/analysis")
 async def mcx_futures_analysis(
     commodity: str,
+    contract_symbol: str | None = Query(default=None, min_length=3, max_length=40),
     session: AngelOneSession = Depends(get_angel_session),
 ):
-    """Analyse the nearest verified FUTCOM contract using fresh Angel One candles."""
+    """Analyse a selected verified FUTCOM contract, or the nearest when omitted."""
     key = commodity.strip().upper()
     if not key.isalnum() or not 2 <= len(key) <= 24:
         raise HTTPException(status_code=400, detail="Invalid MCX commodity")
@@ -70,9 +71,11 @@ async def mcx_futures_analysis(
         contracts = await session.get_mcx_futures_contracts(key)
         if not contracts:
             raise HTTPException(status_code=404, detail=f"No active MCX FUTCOM contract for {key}")
-        contract = contracts[0]
-        quote = await session.get_mcx_futures_ltp(key)
-        candles = await session.get_mcx_futures_candle_data(key, interval="FIVE_MINUTE")
+        contract = next((item for item in contracts if item["tradingsymbol"] == contract_symbol), None) if contract_symbol else contracts[0]
+        if contract is None:
+            raise HTTPException(status_code=404, detail="Selected MCX FUTCOM contract is not active for this commodity")
+        quote = await session.get_mcx_futures_ltp(key, tradingsymbol=contract["tradingsymbol"])
+        candles = await session.get_mcx_futures_candle_data(key, interval="FIVE_MINUTE", tradingsymbol=contract["tradingsymbol"])
         # Both quote and candle helpers resolve the nearest active contract. Fail
         # closed if the resolver changes between calls instead of mixing contracts.
         resolved_symbols = {
