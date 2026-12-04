@@ -39,14 +39,14 @@ class FakeAngelSession:
         }]
 
     async def get_mcx_futures_ltp(self, commodity, tradingsymbol=None):
-        self.quote_calls.append(commodity)
+        self.quote_calls.append((commodity, tradingsymbol))
         return {
             "tradingsymbol": f"{commodity}31DEC26FUT",
             "ltp": 1000.0, "source": "angel_one_mcx_ltp",
         }
 
     async def get_mcx_futures_candle_data(self, commodity, interval, tradingsymbol=None):
-        self.candle_calls.append((commodity, interval))
+        self.candle_calls.append((commodity, interval, tradingsymbol))
         now = datetime.now(IST)
         rows, price = [], 1000.0
         for i in range(40):
@@ -109,7 +109,29 @@ async def test_futures_analysis_uses_live_contract_quote_and_five_minute_candles
     assert payload["analysis"]["source"] == "angel_one_mcx_candles"
     assert payload["execution_enabled"] is False
     assert payload["mode"] == "ANALYSIS_ONLY"
-    assert session.candle_calls == [("GOLD", "FIVE_MINUTE")]
+    assert session.quote_calls == [("GOLD", "GOLD31DEC26FUT")]
+    assert session.candle_calls == [("GOLD", "FIVE_MINUTE", "GOLD31DEC26FUT")]
+
+
+async def test_selected_contract_is_verified_and_used_for_quote_and_candles(client):
+    http, session = client
+    response = await http.get(
+        "/api/mcx/futures/GOLD/analysis?contract_symbol=GOLD31DEC26FUT"
+    )
+    assert response.status_code == 200
+    assert response.json()["contract"]["tradingsymbol"] == "GOLD31DEC26FUT"
+    assert session.quote_calls == [("GOLD", "GOLD31DEC26FUT")]
+    assert session.candle_calls == [("GOLD", "FIVE_MINUTE", "GOLD31DEC26FUT")]
+
+
+async def test_unverified_selected_contract_is_rejected(client):
+    http, session = client
+    response = await http.get(
+        "/api/mcx/futures/GOLD/analysis?contract_symbol=GOLD01JAN99FUT"
+    )
+    assert response.status_code == 404
+    assert session.quote_calls == []
+    assert session.candle_calls == []
 
 
 async def test_option_quote_probe_is_read_only(client):
