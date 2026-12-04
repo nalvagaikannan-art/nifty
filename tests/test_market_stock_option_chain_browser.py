@@ -383,3 +383,92 @@ def test_market_stock_chain_ignores_late_response_from_previous_stock():
             )
         finally:
             browser.close()
+
+
+
+def test_market_stock_chain_ignores_late_failure_from_previous_stock():
+    assert JQUERY.exists(), "Install npm jquery before running browser QA"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        diagnostics = {"page_errors": [], "console_errors": []}
+        page.on("pageerror", lambda error: diagnostics["page_errors"].append(str(error)))
+        page.on(
+            "console",
+            lambda msg: diagnostics["console_errors"].append(msg.text)
+            if msg.type == "error" else None,
+        )
+        page.route(
+            "**/api/**",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "stocks_available": True,
+                    "stocks": ["RELIANCE", "SBIN"],
+                }) if route.request.url.endswith("/api/market/symbols") else "{}",
+            ),
+        )
+        page.set_content(HTML)
+        page.add_script_tag(path=str(JQUERY))
+        page.evaluate("""() => {
+            window.__stockChainRequests = [];
+            const originalGetJSON = $.getJSON;
+            $.getJSON = function(url, ...args) {
+                if (String(url).includes('/api/market/option-chain/')) {
+                    const deferred = $.Deferred();
+                    const xhr = deferred.promise();
+                    window.__stockChainRequests.push({url, deferred, xhr});
+                    return xhr;
+                }
+                return originalGetJSON.call(this, url, ...args);
+            };
+        }""")
+        page.add_script_tag(content=_page_payload())
+        try:
+            page.locator("#market-stock-select option[value='RELIANCE']").wait_for(
+                state="attached", timeout=5000
+            )
+            page.locator("#market-stock-select").select_option("RELIANCE")
+            page.wait_for_function("() => window.__stockChainRequests.length >= 1")
+            page.locator("#market-stock-select").select_option("SBIN")
+            page.wait_for_function("() => window.__stockChainRequests.length >= 2")
+
+            page.evaluate("""() => {
+                window.__stockChainRequests[1].deferred.resolve({
+                    symbol: 'SBIN',
+                    expiry: '2026-12-31',
+                    all_expiries: ['2026-12-31'],
+                    underlying_price: 800,
+                    data_source: 'fixture',
+                    data: [{
+                        strikePrice: 800,
+                        CE: {openInterest: 22, lastPrice: 8},
+                        PE: {openInterest: 18, lastPrice: 7}
+                    }]
+                });
+            }""")
+            page.wait_for_function(
+                "() => document.querySelector('#stock-chain-status').textContent.includes('DATA RECEIVED')"
+            )
+            assert page.locator("#stock-chain-symbol").inner_text() == "SBIN"
+            assert "800" in page.locator("#stock-chain-rows").inner_text()
+
+            # Reject the old RELIANCE request after SBIN has already rendered.
+            page.evaluate("""() => {
+                window.__stockChainRequests[0].deferred.reject({
+                    responseJSON: {detail: 'Old RELIANCE request failed'}
+                });
+            }""")
+            assert page.locator("#stock-chain-symbol").inner_text() == "SBIN"
+            assert "DATA RECEIVED" in page.locator("#stock-chain-status").inner_text()
+            assert "800" in page.locator("#stock-chain-rows").inner_text()
+            assert "DATA UNAVAILABLE" not in page.locator("#stock-chain-rows").inner_text()
+            assert diagnostics["page_errors"] == [], (
+                "Unexpected browser page errors: " + json.dumps(diagnostics, indent=2)
+            )
+            assert diagnostics["console_errors"] == [], (
+                "Unexpected browser console errors: " + json.dumps(diagnostics, indent=2)
+            )
+        finally:
+            browser.close()
