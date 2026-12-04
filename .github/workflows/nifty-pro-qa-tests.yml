@@ -6,6 +6,7 @@ on:
     branches:
       - nifty-pro-qa
       - nifty-pro-outcome-grouping
+      - unified-app-worktree
   pull_request:
     branches:
       - nifty-pro-qa
