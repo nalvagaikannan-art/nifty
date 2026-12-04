@@ -63,6 +63,22 @@ This inventory is not a claim that every feature is production-ready. Each area 
 - DB migration/backup/rollback and health checks are documented.
 - One reviewed integration release to production, only after explicit approval.
 
+
+## Verified integration progress — 2026-12-04
+
+- Added `app/api/routes/mcx.py` and mounted it in the existing FastAPI application at `/api/mcx`.
+- Integrated endpoints:
+  - `GET /api/mcx/catalog`
+  - `GET /api/mcx/futures/{commodity}/contracts`
+  - `GET /api/mcx/futures/{commodity}/analysis`
+  - `GET /api/mcx/options/{commodity}/quote-probe` (one-pair read-only probe)
+- Added `tests/test_mcx_routes.py` for catalog, contracts, futures analysis, read-only option quote probe, and invalid commodity paths.
+- Enabled the existing Python and browser CI workflows on this canonical integration branch.
+- GitHub Actions on the integration branch: full Python suite **771 passed**; browser regression **7 passed**.
+- These are CI fixture/integration tests. They do not prove live MCX account connectivity, live quote freshness, broker order routing, or production readiness.
+- No broker order API is called by the new routes. MCX order placement remains unimplemented and paper/live execution remains disabled.
+- No production merge, deployment, or restart was performed.
+
 ## Current rule
 
 Do not spend time creating more branches or repeatedly auditing already verified work. Continue implementation and integration in this worktree, updating this document only when the verified state changes.
