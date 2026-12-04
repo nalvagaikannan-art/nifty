@@ -76,8 +76,8 @@ async def mcx_futures_analysis(
             raise HTTPException(status_code=404, detail="Selected MCX FUTCOM contract is not active for this commodity")
         quote = await session.get_mcx_futures_ltp(key, tradingsymbol=contract["tradingsymbol"])
         candles = await session.get_mcx_futures_candle_data(key, interval="FIVE_MINUTE", tradingsymbol=contract["tradingsymbol"])
-        # Both quote and candle helpers resolve the nearest active contract. Fail
-        # closed if the resolver changes between calls instead of mixing contracts.
+        # Both market-data helpers must resolve the exact selected contract. Fail
+        # closed if a provider response points to a different contract.
         resolved_symbols = {
             str(value.get("tradingsymbol") or "")
             for value in (quote or {},)
