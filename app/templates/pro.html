@@ -38,7 +38,20 @@
       <h3>🧠 SELL சிக்னல்கள்</h3>
       <div id="pro-context"></div><div id="pro-waits"></div><div id="pro-signals">ஏற்றுகிறது…</div>
     </div>
-    <div class="pro-card"><h3>🛢 MCX / கமாடிட்டி</h3><div id="pro-comm">…</div></div>
+    <div class="pro-card" id="mcx-workspace">
+      <h3>🛢 MCX Futures / OPTFUT Workspace</h3>
+      <div class="pro-warn">Angel One verified instrument master • Live quote/candle analysis • Order execution disabled</div>
+      <div class="pro-row">
+        <select id="mcx-commodity" aria-label="MCX commodity"><option value="">கமாடிட்டி ஏற்றுகிறது…</option></select>
+        <select id="mcx-contract" aria-label="MCX futures contract"><option value="">Contract தேர்வு</option></select>
+        <button class="pro-btn" id="mcx-refresh">Contracts / Refresh</button>
+        <button class="pro-btn" id="mcx-analyze">Futures Analysis</button>
+        <button class="pro-btn" id="mcx-probe">OPTFUT Quote Probe</button>
+      </div>
+      <div id="mcx-status" class="pro-warn">MCX data ஏற்றுகிறது…</div>
+      <div id="mcx-result"></div>
+      <div id="mcx-probe-result"></div>
+    </div>
     <div class="pro-card"><h3>📰 செய்தி சென்டிமென்ட்</h3><div id="pro-news">…</div></div>
     <div class="pro-card" style="grid-column:1/-1"><h3>📒 ஆர்டர் லெட்ஜர்</h3><div id="pro-orders">…</div></div>
   </div>
@@ -127,6 +140,63 @@
     }catch(e){ $('pro-comm').textContent='❌ '+e.message; }
   }
 
+  const mcxApi = async path => {
+    const r = await fetch('/api/mcx'+path, {headers:{'Accept':'application/json'}});
+    let j={}; try{j=await r.json();}catch(e){}
+    if(!r.ok) throw new Error(j.detail||('HTTP '+r.status));
+    return j;
+  };
+  const mcxSay = (message,bad=false) => {
+    $('mcx-status').textContent=message;
+    $('mcx-status').className=bad?'pro-warn pro-bad':'pro-warn';
+  };
+  async function loadMcxCatalog(){
+    try{
+      const d=await mcxApi('/catalog');
+      const items=d.commodities||[];
+      $('mcx-commodity').innerHTML=items.map(x=>{
+        const k=x.commodity||x.name||'';
+        return k?'<option value="'+esc(k)+'">'+esc(k)+' ('+esc(x.futures_contracts??0)+' FUT / '+esc(x.options_contracts??0)+' OPT)</option>':'';
+      }).join('')||'<option value="">MCX contracts இல்லை</option>';
+      mcxSay('Catalogue: '+items.length+' commodities • '+esc(d.source||'source unavailable'));
+      if(items.length) await loadMcxContracts();
+    }catch(e){mcxSay('MCX catalogue error: '+e.message,true);}
+  }
+  async function loadMcxContracts(){
+    const commodity=$('mcx-commodity').value;
+    if(!commodity)return;
+    try{
+      const d=await mcxApi('/futures/'+encodeURIComponent(commodity)+'/contracts');
+      const rows=d.contracts||[];
+      $('mcx-contract').innerHTML=rows.map(x=>'<option value="'+esc(x.tradingsymbol)+'">'+esc(x.tradingsymbol)+' • expiry '+esc(x.expiry)+' • lot '+esc(x.lot_size)+' • tick '+esc(x.tick_size)+'</option>').join('')||'<option value="">Active FUTCOM இல்லை</option>';
+      mcxSay(commodity+': '+rows.length+' verified FUTCOM contracts • '+d.source);
+    }catch(e){mcxSay('Contract lookup error: '+e.message,true);}
+  }
+  async function analyzeMcx(){
+    const commodity=$('mcx-commodity').value;
+    if(!commodity)return;
+    $('mcx-result').textContent='Analysis ஏற்றுகிறது…';
+    try{
+      const d=await mcxApi('/futures/'+encodeURIComponent(commodity)+'/analysis');
+      const q=d.quote||{}, a=d.analysis||{}, k=d.contract||{};
+      $('mcx-result').innerHTML=
+        '<div class="pro-row"><span class="pro-chip">Contract '+esc(k.tradingsymbol)+'</span><span class="pro-chip">Expiry '+esc(k.expiry)+'</span><span class="pro-chip">LTP ₹'+num(q.ltp)+'</span><span class="pro-chip">Candles '+esc(d.candle_count)+'</span><span class="pro-chip">Mode '+esc(d.mode)+'</span></div>'+
+        '<div class="pro-row"><span class="pro-chip">Trend '+esc(a.trend||a.direction||'—')+'</span><span class="pro-chip">Signal '+esc(a.signal||a.action||'—')+'</span><span class="pro-chip">RSI '+num(a.rsi)+'</span><span class="pro-chip">Source '+esc(a.source||q.source||'—')+'</span></div>'+
+        '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(a,null,2))+'</pre>'+
+        '<div class="pro-warn">Analysis only. execution_enabled='+esc(d.execution_enabled)+'</div>';
+      mcxSay('MCX futures analysis கிடைத்தது. Quote/candle freshness provider response-ல் சரிபார்க்கவும்.');
+    }catch(e){$('mcx-result').textContent='';mcxSay('Analysis error: '+e.message,true);}
+  }
+  async function probeMcxOptions(){
+    const commodity=$('mcx-commodity').value;
+    if(!commodity)return;
+    $('mcx-probe-result').textContent='Read-only OPTFUT probe…';
+    try{
+      const d=await mcxApi('/options/'+encodeURIComponent(commodity)+'/quote-probe');
+      $('mcx-probe-result').innerHTML='<div class="pro-warn">OPTFUT '+esc(d.mode)+' • requests '+esc(d.request_count)+' • order API called: '+esc(d.order_api_called)+'</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(d,null,2))+'</pre>';
+    }catch(e){$('mcx-probe-result').textContent='Probe error: '+e.message;}
+  }
+
   async function loadNews(){
     try{ const d = await api('/news/markets');
       $('pro-news').innerHTML = d.source==='unavailable' ? `<div class="pro-warn">${esc(d.reason||'unavailable')}</div>` :
@@ -141,7 +211,11 @@
     }catch(e){ $('pro-orders').textContent='❌ '+e.message; }
   }
 
-  $('pro-refresh').onclick = ()=>{ loadSignals(); loadComm(); loadNews(); loadOrders(); loadStatus(); };
+  $('pro-refresh').onclick = ()=>{ loadSignals(); loadComm(); loadNews(); loadOrders(); loadStatus(); loadMcxCatalog(); };
+  $('mcx-commodity').onchange=loadMcxContracts;
+  $('mcx-refresh').onclick=loadMcxContracts;
+  $('mcx-analyze').onclick=analyzeMcx;
+  $('mcx-probe').onclick=probeMcxOptions;
   $('pro-symbol').onchange = loadSignals;
   $('pro-kill-on').onclick  = async()=>{ try{ await api('/kill-switch',{method:'POST',headers:hdr(),body:JSON.stringify({on:true})}); loadStatus(); say('🛑 Kill switch ON'); }catch(e){ say('❌ '+e.message,true);} };
   $('pro-kill-off').onclick = async()=>{ try{ await api('/kill-switch',{method:'POST',headers:hdr(),body:JSON.stringify({on:false})}); loadStatus(); say('Kill switch OFF'); }catch(e){ say('❌ '+e.message,true);} };
