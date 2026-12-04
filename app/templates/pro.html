@@ -181,7 +181,7 @@
       const q=d.quote||{}, a=d.analysis||{}, k=d.contract||{};
       $('mcx-result').innerHTML=
         '<div class="pro-row"><span class="pro-chip">Contract '+esc(k.tradingsymbol)+'</span><span class="pro-chip">Expiry '+esc(k.expiry)+'</span><span class="pro-chip">LTP ₹'+num(q.ltp)+'</span><span class="pro-chip">Candles '+esc(d.candle_count)+'</span><span class="pro-chip">Mode '+esc(d.mode)+'</span></div>'+
-        '<div class="pro-row"><span class="pro-chip">Trend '+esc(a.trend||a.direction||'—')+'</span><span class="pro-chip">Signal '+esc(a.signal||a.action||'—')+'</span><span class="pro-chip">RSI '+num(a.rsi)+'</span><span class="pro-chip">Source '+esc(a.source||q.source||'—')+'</span></div>'+
+        '<div class="pro-row"><span class="pro-chip">Trend '+esc(a.trend||a.direction||'—')+'</span><span class="pro-chip">Signal '+esc(a.action||a.signal||'—')+'</span><span class="pro-chip">RSI '+num(a.rsi14??a.rsi)+'</span><span class="pro-chip">Source '+esc(a.source||q.source||'—')+'</span></div>'+
         '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(a,null,2))+'</pre>'+
         '<div class="pro-warn">Analysis only. execution_enabled='+esc(d.execution_enabled)+'</div>';
       mcxSay('MCX futures analysis கிடைத்தது. Quote/candle freshness provider response-ல் சரிபார்க்கவும்.');
