@@ -38,14 +38,14 @@ class FakeAngelSession:
             "tick_size": 1.0, "lot_size": 1, "instrumenttype": "FUTCOM",
         }]
 
-    async def get_mcx_futures_ltp(self, commodity):
+    async def get_mcx_futures_ltp(self, commodity, tradingsymbol=None):
         self.quote_calls.append(commodity)
         return {
             "tradingsymbol": f"{commodity}31DEC26FUT",
             "ltp": 1000.0, "source": "angel_one_mcx_ltp",
         }
 
-    async def get_mcx_futures_candle_data(self, commodity, interval):
+    async def get_mcx_futures_candle_data(self, commodity, interval, tradingsymbol=None):
         self.candle_calls.append((commodity, interval))
         now = datetime.now(IST)
         rows, price = [], 1000.0
