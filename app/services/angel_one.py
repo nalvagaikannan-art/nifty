@@ -694,9 +694,11 @@ class AngelOneSession:
                 "close": close,
                 "change": round(ltp - close, 2),
                 "change_percent": round((ltp - close) / close * 100.0, 2),
-                "trade_volume": safe_float(quote.get("tradeVolume") or quote.get("volume")),
-                "total_buy_quantity": safe_float(quote.get("totalBuyQuan")),
-                "total_sell_quantity": safe_float(quote.get("totalSellQuan")),
+                # Optional broker fields stay null when absent; zero would
+                # falsely imply a confirmed zero-volume/zero-depth observation.
+                "trade_volume": _optional_quote_float(quote, "tradeVolume", "volume"),
+                "total_buy_quantity": _optional_quote_float(quote, "totalBuyQuan"),
+                "total_sell_quantity": _optional_quote_float(quote, "totalSellQuan"),
                 "source": "angel_one_marketdata_full",
                 "observed_at": observed_at,
             })
