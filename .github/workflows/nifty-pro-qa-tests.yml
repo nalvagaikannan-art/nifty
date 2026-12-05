@@ -12,6 +12,7 @@ on:
     branches:
       - nifty-pro-qa
       - unified-app-worktree
+      - qa/integration-merge-candidate-20261204
   workflow_dispatch:
 
 permissions:
