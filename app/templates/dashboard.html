@@ -1645,6 +1645,7 @@ function ltRenderAllSignalBoard(results){
       action:action,
       entryStatus:entryStatus,
       strength:ltAllSignalStrength(d),
+      opportunityScore:(Number.isFinite(Number(d.best_score)) ? Math.round(Number(d.best_score)) : ltAllSignalStrength(d)),
       risk:ltAllSignalRisk(d),
       spotText:spotText,
       contract:contract,
@@ -1660,9 +1661,9 @@ function ltRenderAllSignalBoard(results){
 
   var strongestBuy = null;
   rows.forEach(function(r){
-    if(r.error || (r.action !== 'BUY CE' && r.action !== 'BUY PE') ||
-       r.strength === null) return;
-    if(strongestBuy === null || r.strength > strongestBuy.strength){
+    if(r.error || !['BUY CE','BUY PE','SELL CE','SELL PE'].includes(r.action) ||
+       r.opportunityScore === null) return;
+    if(strongestBuy === null || r.opportunityScore > strongestBuy.opportunityScore){
       strongestBuy = r;
     }
   });
@@ -1693,7 +1694,7 @@ function ltRenderAllSignalBoard(results){
     var strength = r.strength === null ? '--' : r.strength + ' / 100';
     var lead = strongestBuy && strongestBuy.symbol === r.symbol &&
       strongestBuy.action === r.action && strongestBuy.strength === r.strength
-      ? '<div class="lt-all-signal-lead">Highest BUY strength</div>' : '';
+      ? '<div class="lt-all-signal-lead">Highest technical opportunity score</div>' : '';
 
     return '<div class="lt-all-signal-card ' + ltAllSignalClass(r.action) + '">' +
       lead +
@@ -1702,7 +1703,9 @@ function ltRenderAllSignalBoard(results){
       (r.entryStatus !== 'PAPER_ENTRY_ALLOWED'
         ? '<div class="lt-all-signal-meta">ANALYSIS ONLY · Paper entry not approved</div>'
         : '<div class="lt-all-signal-meta">Paper-entry gate approved</div>') +
-      '<div class="lt-all-signal-meta">Strength: ' + ltEsc(strength) +
+      '<div class="lt-all-signal-meta">Technical opportunity score: ' +
+        ltEsc(r.opportunityScore === null ? '--' : r.opportunityScore + ' / 100') +
+        ' (not win probability)<br>Signal strength: ' + ltEsc(strength) +
         '<br>Risk: ' + ltEsc(r.risk) +
         (r.closed ? ' | Market closed' : '') + '</div>' +
       '<div class="lt-all-signal-prices">' +
