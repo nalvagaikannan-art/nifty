@@ -185,7 +185,7 @@
             <div class="card glass">
                 <h3>Premium Outcome</h3>
                 <div class="price" id="ss-premium">--</div>
-                <div class="sub">15:40 outcome when available</div>
+                <div class="sub">Contract-specific option exit (expiry 15:30; non-expiry 15:40)</div>
             </div>
         </div>
 
@@ -347,6 +347,7 @@ function loadFnoAccuracySymbols() {
         stocks.forEach(function(sym) { $('<option>').val(sym).text(sym).appendTo(group); });
     });
 }
+
 
 $(document).ready(function() {
     loadFnoAccuracySymbols();
@@ -971,7 +972,7 @@ function loadSessionStudy(loadId = accuracyLoadGeneration, symbol = currentSymbo
         var close = d.closing_window || {};
         var late = d.late_session || {};
         var spot = late.spot_session_close || {};
-        var premium = late.option_1540 || {};
+        var premium = late.option_session_exit || late.option_1540 || {};
 
         $('#ss-gap').text(
             gap.average_pct != null ? Number(gap.average_pct).toFixed(2) + '%' : '--'

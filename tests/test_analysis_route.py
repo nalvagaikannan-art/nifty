@@ -421,7 +421,7 @@ def test_analysis_sell_candidate_cannot_use_buy_risk_authority():
 def test_analysis_dashboard_requires_matching_risk_authority():
     from pathlib import Path
 
-    source = Path("app/templates/analysis.html").read_text()
+    source = Path("app/templates/analysis.html").read_text(encoding="utf-8")
     assert "function analysisRiskApproved(d)" in source
     assert source.count("analysisRiskApproved(d)") >= 4
 

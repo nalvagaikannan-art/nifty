@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import engine, Base
 from app.db_lifecycle import initialize_database_schema
+import app.models  # noqa: F401 ? register ORM tables before create_all
 from app.api.routes import dashboard, market, options, analysis, angel, positions, strategy, market_intel, accuracy
 from app.api.routes import pro as pro_routes  # NIFTY-PRO
 from app.api.routes import mcx as mcx_routes  # Unified MCX workspace API
@@ -27,6 +28,8 @@ from app.services.history_collector import (
     run_periodic_paper_capture,
     run_periodic_forward_paper_outcomes,
 )
+from app.services.daily_closing_report import run_daily_closing_report
+from app.services.futures_candle_store import run_periodic_futures_candle_collection
 from app.exceptions import MarketDataError, AIProviderError
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.auth import AppAuthMiddleware
@@ -112,6 +115,18 @@ async def lifespan(app: FastAPI):
     # Grades persisted forward observations; it never places orders.
     app.state.forward_paper_outcome_task = asyncio.create_task(
         run_periodic_forward_paper_outcomes()
+    )
+
+    # Persist contract-scoped Angel One 1-minute futures OHLCV for the
+    # broker-candle-derived CAS VWAP estimate. This is low-priority and
+    # does not place orders or claim exchange tick-level VWAP.
+    app.state.futures_candle_task = asyncio.create_task(
+        run_periodic_futures_candle_collection()
+    )
+
+    # Daily aggregate report after the NSE closing and option-exit windows.
+    app.state.daily_closing_report_task = asyncio.create_task(
+        run_daily_closing_report()
     )
     # FIX (2026-08-21): Angel One's option-chain/futures-premium calls both
     # need the ~15-30MB instrument master file (see angel_one._ensure_
@@ -203,6 +218,18 @@ async def lifespan(app: FastAPI):
     app.state.forward_paper_outcome_task.cancel()
     try:
         await app.state.forward_paper_outcome_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.futures_candle_task.cancel()
+    try:
+        await app.state.futures_candle_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.daily_closing_report_task.cancel()
+    try:
+        await app.state.daily_closing_report_task
     except asyncio.CancelledError:
         pass
 

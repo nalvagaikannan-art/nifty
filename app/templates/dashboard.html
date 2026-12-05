@@ -1016,7 +1016,8 @@
       <span class="lt-status-group" id="lt-status-group" title="Click to refresh status">
         <span class="lt-live-dot unavail" id="lt-status-ai">● AI</span>
         <span class="lt-live-dot unavail" id="lt-status-angel">● Angel One</span>
-        <span class="lt-live-dot unavail" id="lt-status-market">● Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-market">● Cash Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-derivatives" title="Mixed-expiry index option chain; expiring contracts close at 15:30">● Derivatives</span>
       </span>
       <span class="lt-status-checked" id="lt-status-checked" title="Backend status check time, not quote freshness">Status check --:--:--</span>
       <span class="lt-time" id="lt-clock">--:-- --</span>
@@ -1250,6 +1251,17 @@
         <div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">F&O STOCKS</div><div class="lt-all-signal-action">LOADING...</div><div class="lt-all-signal-meta">Awaiting verified quote batch</div></div>
       </div>
     </div>
+
+    <!-- DAILY CLOSING REPORT -->
+    <section id="lt-daily-report" style="margin:12px 12px 16px;padding:14px;background:var(--lt-card);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong style="font-size:14px;">📘 Daily Closing Report</strong>
+        <span id="lt-daily-report-date" style="font-size:11px;color:var(--lt-text3);">Loading report...</span>
+      </div>
+      <div id="lt-daily-report-content" style="margin-top:10px;font-size:12px;color:var(--lt-text2);">
+        Report data loading...
+      </div>
+    </section>
 
     <!-- DESKTOP GRID START -->
     <div class="lt-desktop-grid">
@@ -1926,12 +1938,15 @@ function ltUpdateStatus(){
 
       var mkt = document.getElementById('lt-status-market');
       mkt.className = 'lt-live-dot ' + (s.market_open ? 'live' : 'unavail');
-      mkt.textContent = s.market_open ? '● Market Open' : '● Market Closed';
+      mkt.textContent = s.market_open ? '● Cash Open' : '● Cash Closed';
+      var derivatives = document.getElementById('lt-status-derivatives');
+      derivatives.className = 'lt-live-dot ' + (s.derivatives_chain_open ? 'live' : 'unavail');
+      derivatives.textContent = s.derivatives_chain_open ? '● Derivatives Open' : '● Derivatives Closed';
       var checked = document.getElementById('lt-status-checked');
       if(checked) checked.textContent = 'Status check ' + new Date().toLocaleTimeString('en-IN',{hour12:false});
     })
     .catch(function(){
-      ['lt-status-ai','lt-status-angel','lt-status-market'].forEach(function(id){
+      ['lt-status-ai','lt-status-angel','lt-status-market','lt-status-derivatives'].forEach(function(id){
         var el = document.getElementById(id);
         el.className = 'lt-live-dot unavail';
       });
@@ -2233,7 +2248,7 @@ function ltRefresh(forceRefresh){
 
       ltLastAI = d;
       ltRenderTamil(d);
-      ltRenderReasons(d);
+      ltRenderReasons(Object.assign({}, d, ltLastData || {}));
       ltRenderAdvanced(d);
       ltRenderTimeframes(d);
       ltRenderAtmIv(d);
@@ -2314,9 +2329,29 @@ function ltRenderSignal(d){
       ? 'Lifecycle: HOLD CALL BIAS - context only; not a fresh entry'
       : holdPutBias
         ? 'Lifecycle: HOLD PUT BIAS - context only; not a fresh entry'
-        : lifecycle.startsWith('WATCH_')
-          ? 'Lifecycle: ' + lifecycle.replace(/_/g, ' ') + ' - awaiting confirmation'
-          : '';
+        : lifecycle === 'CONFIRMED_CALL'
+          ? 'Lifecycle: CONFIRMED CALL - entry gate still applies'
+          : lifecycle === 'CONFIRMED_PUT'
+            ? 'Lifecycle: CONFIRMED PUT - entry gate still applies'
+            : lifecycle === 'WAIT'
+              ? 'Lifecycle: WAIT - fresh entry not authorized'
+              : lifecycle.startsWith('WATCH_')
+                ? 'Lifecycle: ' + lifecycle.replace(/_/g, ' ') + ' - awaiting confirmation'
+                : '';
+
+    var candidate = String(d.signal_candidate || '').toUpperCase();
+    var confirmations = Number(d.signal_confirmations);
+    var reversalConfirmations = Number(d.signal_reversal_confirmations);
+    if(lifecycleText && candidate && candidate !== 'NONE'){
+      lifecycleText += ' | Candidate: ' + candidate;
+    }
+    if(lifecycleText && Number.isFinite(confirmations)){
+      lifecycleText += ' | Confirmations: ' + confirmations;
+    }
+    if(lifecycleText && Number.isFinite(reversalConfirmations) &&
+       reversalConfirmations > 0){
+      lifecycleText += ' | Reversal confirmations: ' + reversalConfirmations;
+    }
     lifecycleEl.textContent = lifecycleText;
     lifecycleEl.style.display = lifecycleText ? 'block' : 'none';
   }
@@ -2515,8 +2550,17 @@ function ltRenderSignal(d){
         sr = d.market_regime.reasons_ta;
       if(!sr.length && d.market_regime && Array.isArray(d.market_regime.reasons))
         sr = d.market_regime.reasons;
-      var waitR = d.wait_reasons || [];
-      var lines = sr.concat(waitR).slice(0,4);
+      var gateReason = (d.v3_gate && d.v3_gate.reason) ||
+        (d.entry_gate && d.entry_gate.reason) || '';
+      var actionReason = String(d.action_label || '');
+      actionReason = actionReason.replace(/^(?:WAIT|NO TRADE)\s*[—:-]\s*/i, '');
+      if(/^(WAIT FOR CONFIRMATION|WAIT)$/i.test(actionReason)) actionReason = '';
+      var waitR = Array.isArray(d.wait_reasons) ? d.wait_reasons : [];
+      var lines = waitR.concat(sr, [actionReason, gateReason])
+        .map(function(x){ return String(x == null ? '' : x).trim(); })
+        .filter(function(x, i, a){
+          return x && a.indexOf(x) === i;
+        }).slice(0,4);
       if(!lines.length) lines = ['Direction confirmation-க்கு காத்திருக்கவும்'];
       trigs.innerHTML = lines.map(function(r){
         return '<div class="lt-trigger-row">→ <span>' + ltEsc(r) + '</span></div>';
@@ -2823,7 +2867,31 @@ function ltRenderReasons(d){
     d.fresh_entry_allowed === false ||
     entryGate.fresh_entry_allowed === false;
   if(freshEntryBlocked){
-    el.innerHTML = '<div class="lt-reason-row"><span class="lt-reason-icon">&#9898;</span><span class="lt-reason-text">No fresh entry is authorized. Directional factors are hidden until the signal and entry gates confirm a new setup.</span></div>';
+    var gateReason = (d.v3_gate && d.v3_gate.reason) ||
+      (d.entry_gate && d.entry_gate.reason) || '';
+    var actionReason = String(d.action_label || '');
+    actionReason = actionReason.replace(/^(?:WAIT|NO TRADE)\s*[—:-]\s*/i, '');
+    if(/^(WAIT FOR CONFIRMATION|WAIT)$/i.test(actionReason)) actionReason = '';
+    var blockedReasons = []
+      .concat(Array.isArray(d.wait_reasons) ? d.wait_reasons : [])
+      .concat(Array.isArray(d.market_regime_reasons_ta) ? d.market_regime_reasons_ta : [])
+      .concat(d.market_regime_no_trade_reason_ta ? [d.market_regime_no_trade_reason_ta] : [])
+      .concat(d.market_regime_no_trade_reason ? [d.market_regime_no_trade_reason] : [])
+      .concat(Array.isArray(d.all_reasons) ? d.all_reasons : [])
+      .concat(Array.isArray(d.reasons) ? d.reasons : [])
+      .concat(d.reason ? [d.reason] : [])
+      .concat([actionReason, gateReason])
+      .map(function(x){ return String(x == null ? '' : x).trim(); })
+      .filter(function(x, i, a){ return x && a.indexOf(x) === i; })
+      .slice(0,4);
+
+    var blockedHtml = '<div class="lt-reason-row"><span class="lt-reason-icon">&#9898;</span><span class="lt-reason-text">புதிய Entry அனுமதிக்கப்படவில்லை. Directional factors fresh-entry signal ஆகக் காட்டப்படவில்லை.</span></div>';
+    blockedReasons.forEach(function(r){
+      blockedHtml += '<div class="lt-reason-row">' +
+        '<span class="lt-reason-icon">&#9888;</span>' +
+        '<span class="lt-reason-text">' + ltEsc(r) + '</span></div>';
+    });
+    el.innerHTML = blockedHtml;
     return;
   }
 
@@ -3452,6 +3520,99 @@ ltFastSpotInterval = setInterval(ltFastSpotRefresh, 1000);
 // Initial load
 ltLoadSignalHistory();
 ltRefresh();
+
+// DAILY_CLOSING_REPORT_READONLY_UI
+function ltLoadDailyClosingReport(){
+  var host = document.getElementById('lt-daily-report-content');
+  var dateHost = document.getElementById('lt-daily-report-date');
+  if(!host || !dateHost) return;
+
+  fetch('/api/dashboard/daily-closing-report', {cache:'no-store'})
+    .then(function(r){
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(payload){
+      host.textContent = '';
+      if(!payload || !payload.available || !payload.report){
+        dateHost.textContent = 'Not generated yet';
+        host.textContent = 'இன்றைய Closing Report இன்னும் உருவாக்கப்படவில்லை.';
+        return;
+      }
+
+      var report = payload.report;
+      dateHost.textContent = 'Date: ' + (report.report_date_ist || '--');
+      var generated = document.createElement('div');
+      generated.style.cssText = 'font-size:11px;color:var(--lt-text3);margin-bottom:10px;';
+      generated.textContent = 'Generated: ' + (report.generated_at_ist || payload.timestamp || '--') + ' IST';
+      host.appendChild(generated);
+
+      var bestCall = report.historical_best_call || {};
+      var bestPanel = document.createElement('div');
+      bestPanel.style.cssText = 'padding:10px;margin-bottom:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+      var bestTitle = document.createElement('strong');
+      bestTitle.textContent = 'Historical Best Call · Paper Outcomes (not a live signal)';
+      bestPanel.appendChild(bestTitle);
+      var bestText = document.createElement('div');
+      bestText.style.cssText = 'margin-top:6px;color:var(--lt-text2);';
+      if(bestCall.status === 'available' && bestCall.best){
+        var winner = bestCall.best;
+        bestText.textContent = winner.symbol + ' · ' + winner.action + ' · Net accuracy ' + winner.net_accuracy_pct + '% · Samples ' + winner.sample_count + ' · Avg net return ' + winner.average_net_return_pct + '%';
+      } else {
+        bestText.textContent = 'போதுமான matured, risk-approved option paper outcomes இல்லை. தரவரிசை காட்டப்படவில்லை.';
+      }
+      bestPanel.appendChild(bestText);
+      var bestBasis = document.createElement('div');
+      bestBasis.style.cssText = 'font-size:11px;margin-top:5px;color:var(--lt-text3);';
+      bestBasis.textContent = 'Minimum ' + (bestCall.minimum_samples_per_symbol_action || 5) + ' matured samples per symbol/action; estimated round-trip costs deducted.';
+      bestPanel.appendChild(bestBasis);
+      host.appendChild(bestPanel);
+
+      var grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;';
+      var symbols = report.symbols || {};
+      ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'].forEach(function(symbol){
+        var item = symbols[symbol] || {};
+        var study = item.session_study || {};
+        var closing = study.closing_window || {};
+        var ledger = item.ledger_performance || {};
+        var grading = (ledger.spot_direction || {}).grading || {};
+
+        var card = document.createElement('div');
+        card.style.cssText = 'padding:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+        var heading = document.createElement('strong');
+        heading.textContent = symbol + ' · ' + (item.status || 'no data').toUpperCase();
+        heading.style.cssText = 'display:block;margin-bottom:7px;color:var(--lt-text);';
+        card.appendChild(heading);
+
+        function metric(label, value){
+          var line = document.createElement('div');
+          line.style.cssText = 'display:flex;justify-content:space-between;gap:8px;margin:4px 0;';
+          var left = document.createElement('span');
+          left.textContent = label;
+          var right = document.createElement('strong');
+          right.textContent = value;
+          line.appendChild(left);
+          line.appendChild(right);
+          card.appendChild(line);
+        }
+
+        metric('Study days', study.market_days == null ? '--' : String(study.market_days));
+        metric('Closing coverage', closing.coverage_pct == null ? '--' : closing.coverage_pct + '%');
+        metric('Actionable episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
+        metric('Matured / Pending', (ledger.matured_rows == null ? '--' : ledger.matured_rows) + ' / ' + (ledger.pending_rows == null ? '--' : ledger.pending_rows));
+        metric('Spot direction accuracy', grading.accuracy_pct == null ? 'N/A' : grading.accuracy_pct + '%');
+        grid.appendChild(card);
+      });
+      host.appendChild(grid);
+    })
+    .catch(function(){
+      dateHost.textContent = 'Report unavailable';
+      host.textContent = 'Closing Report-ஐ இப்போது பெற முடியவில்லை. பின்னர் refresh செய்யவும்.';
+    });
+}
+ltLoadDailyClosingReport();
+
 </script>
 
 {% endblock %}

@@ -284,3 +284,122 @@ class AIProviderEvent(Base):
     __table_args__ = (
         Index("ix_ai_provider_events_timestamp_id", "timestamp", "id"),
     )
+
+
+class ShadowPaperOutcome(Base):
+    """Persisted per-ledger, per-horizon replay; never a broker trade."""
+
+    __tablename__ = "shadow_paper_outcomes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ledger_id = Column(
+        Integer,
+        ForeignKey("daily_signal_ledger.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    symbol = Column(String, nullable=False, index=True)
+    horizon_minutes = Column(Integer, nullable=False)
+    event_timestamp = Column(DateTime, nullable=False)
+    target_timestamp = Column(DateTime, nullable=False)
+    status = Column(String(40), nullable=False, default="pending", index=True)
+    status_reason = Column(Text, nullable=True)
+    last_evaluated_at = Column(DateTime, nullable=True)
+
+    entry_source = Column(String(120), nullable=True)
+    option_entry_price = Column(Float, nullable=True)
+    option_entry_bid = Column(Float, nullable=True)
+    option_entry_ask = Column(Float, nullable=True)
+
+    spot_entry_price = Column(Float, nullable=True)
+    spot_target_price = Column(Float, nullable=True)
+    spot_target_observed_at = Column(DateTime, nullable=True)
+    spot_target_offset_seconds = Column(Float, nullable=True)
+    spot_return_pct = Column(Float, nullable=True)
+    spot_directional_return_pct = Column(Float, nullable=True)
+
+    option_target_ltp = Column(Float, nullable=True)
+    option_target_bid = Column(Float, nullable=True)
+    option_target_ask = Column(Float, nullable=True)
+    option_target_recorded_at = Column(DateTime, nullable=True)
+    option_target_offset_seconds = Column(Float, nullable=True)
+    option_quote_source = Column(String(120), nullable=True)
+    option_ws_received_at = Column(Float, nullable=True)
+    option_ws_exchange_timestamp = Column(String, nullable=True)
+    option_ws_exchange_timestamp_ms = Column(String, nullable=True)
+
+    premium_raw_return_pct = Column(Float, nullable=True)
+    premium_action_adjusted_return_pct = Column(Float, nullable=True)
+    execution_aware_return_pct = Column(Float, nullable=True)
+    execution_aware_pnl_per_lot = Column(Float, nullable=True)
+    mfe_pct = Column(Float, nullable=True)
+    mae_pct = Column(Float, nullable=True)
+    option_quote_count = Column(Integer, nullable=True)
+    details = Column(JSON, nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, server_default=func.now()
+    )
+    updated_at = Column(
+        DateTime, nullable=False,
+        server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "ledger_id",
+            "horizon_minutes",
+            name="uq_shadow_paper_outcome_ledger_horizon",
+        ),
+        Index(
+            "ix_shadow_paper_outcome_symbol_horizon_status",
+            "symbol", "horizon_minutes", "status",
+        ),
+        Index(
+            "ix_shadow_paper_outcome_target_status",
+            "target_timestamp", "status",
+        ),
+    )
+
+class DailyClosingReport(Base):
+    """One immutable observational closing report per IST market date."""
+    __tablename__ = "daily_closing_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_date_ist = Column(String(10), nullable=False, unique=True, index=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+
+class FuturesCandle(Base):
+    """Persisted broker historical OHLCV candles for a specific futures contract.
+
+    This table is intentionally separate from IntradayOHLC (index spot data).
+    A contract identity is retained so front-month rolls never mix VWAP inputs.
+    """
+    __tablename__ = "futures_candles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    underlying = Column(String, nullable=False, index=True)
+    exchange = Column(String, nullable=False)
+    tradingsymbol = Column(String, nullable=False)
+    instrument_token = Column(String, nullable=False)
+    expiry = Column(String, nullable=False)
+    interval = Column(String, nullable=False, default="ONE_MINUTE")
+    timestamp = Column(DateTime, nullable=False, index=True)
+    open_price = Column("open", Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    volume = Column(Integer, nullable=False, default=0)
+    data_source = Column(String, nullable=False, default="angel_one_historical_candle")
+    fetched_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "exchange", "instrument_token", "interval", "timestamp",
+            name="uq_futures_candle_contract_interval_timestamp",
+        ),
+        Index(
+            "ix_futures_candles_underlying_timestamp",
+            "underlying", "timestamp",
+        ),
+    )

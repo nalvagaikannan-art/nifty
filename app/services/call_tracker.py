@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from app.database import AsyncSessionLocal
 from app.models import DailySignalLedger, OptionQuoteHistory
 from app.utils.expiry import canonical_expiry, expiry_matches
+from app.utils.market_session import derivative_session_close_ist
 
 
 VALID_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
@@ -171,11 +172,13 @@ def _saved_level_display(row):
     }
 
 
-def _session_close_utc(event_ts):
+def _session_close_utc(event_ts, symbol=None, expiry=None):
+    """Contract-aware derivatives close; naive DB timestamps are UTC."""
     local_event = event_ts.replace(tzinfo=timezone.utc).astimezone(IST)
-    local_close = datetime.combine(
-        local_event.date(), dt_time(hour=15, minute=30), tzinfo=IST
+    close_time = derivative_session_close_ist(
+        local_event.date(), symbol=symbol, expiry=expiry, derivative_type="index"
     )
+    local_close = datetime.combine(local_event.date(), close_time, tzinfo=IST)
     return local_close.astimezone(timezone.utc).replace(tzinfo=None)
 
 
@@ -297,7 +300,10 @@ async def _replay_one(session, row, now_utc):
     if event_ts is None:
         return {"status": "INVALID_EVENT_TIMESTAMP"}
 
-    close_utc = _session_close_utc(event_ts)
+    close_utc = _session_close_utc(
+        event_ts, symbol=getattr(row, "symbol", None),
+        expiry=getattr(row, "expiry", None),
+    )
     if event_ts >= close_utc:
         return {"status": "EVENT_AFTER_SESSION_CLOSE"}
 

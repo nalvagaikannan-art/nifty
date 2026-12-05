@@ -55,9 +55,9 @@ _LIFECYCLE_LOCK = asyncio.Lock()
 # V3 fresh-entry gates retain confirmation and expiry-risk requirements.
 # Normalized confluence score affects trade confidence; it is not a standalone veto.
 ENTRY_MIN_SIGNAL_STRENGTH = 55
-ENTRY_MIN_AGREEMENT = 3
+ENTRY_MIN_AGREEMENT = 5
 EXPIRY_DAY_MIN_SIGNAL_STRENGTH = 65
-EXPIRY_DAY_MIN_AGREEMENT = 4
+EXPIRY_DAY_MIN_AGREEMENT = 6
 EXPIRY_DAY_MIN_ADX = 20
 
 

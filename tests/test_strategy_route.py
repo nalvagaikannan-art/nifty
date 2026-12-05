@@ -588,7 +588,7 @@ def test_hold_gate_is_not_a_fresh_entry():
 def test_confirmed_gate_reports_fresh_entry_when_quality_passes():
     result = _v3_entry_gate(
         dec={"signal_strength": 70, "confidence": 70},
-        confluence={"direction": "BULLISH", "confluence_score": 45, "agreement_count": 4},
+        confluence={"direction": "BULLISH", "confluence_score": 45, "agreement_count": 5},
         expiry_info={"days_left": 3},
         market_data={"technicals": {"adx": 25}},
         lifecycle_state="CONFIRMED_CALL",
@@ -597,6 +597,20 @@ def test_confirmed_gate_reports_fresh_entry_when_quality_passes():
     assert result["allowed"] is True
     assert result["fresh_entry_allowed"] is True
     assert _signal_action_for_entry("BUY CE", "CONFIRMED_CALL", "CALL", True) == "BUY CE"
+
+def test_v3_gate_rejects_four_confirmations_on_normal_day():
+    result = _v3_entry_gate(
+        dec={"signal_strength": 70, "confidence": 70},
+        confluence={"direction": "BULLISH", "confluence_score": 65, "agreement_count": 4},
+        expiry_info={"days_left": 3},
+        market_data={"technicals": {"adx": 25}},
+        lifecycle_state="CONFIRMED_CALL",
+        lifecycle_active="CALL",
+    )
+    assert result["allowed"] is False
+    assert result.get("fresh_entry_allowed") is not True
+    assert "Independent agreement 4 < 5" in result["reason"]
+
 
 def test_trade_entry_confidence_uses_confluence_as_soft_penalty():
     low_confluence = _trade_entry_confidence(58, 24, 5)
@@ -808,7 +822,7 @@ def test_v3_gate_uses_low_expiry_confluence_as_soft_input():
         confluence={
             "direction": "BEARISH",
             "confluence_score": 64,
-            "agreement_count": 4,
+            "agreement_count": 6,
         },
         expiry_info={"days_left": 1},
         market_data={"technicals": {"adx": 25}},
@@ -827,7 +841,7 @@ def test_v3_gate_accepts_expiry_with_required_confirmations_and_adx():
         confluence={
             "direction": "BEARISH",
             "confluence_score": 65,
-            "agreement_count": 4,
+            "agreement_count": 6,
         },
         expiry_info={"days_left": 1},
         market_data={"technicals": {"adx": 20}},
@@ -837,6 +851,20 @@ def test_v3_gate_accepts_expiry_with_required_confirmations_and_adx():
 
     assert result["allowed"] is True
     assert result["fresh_entry_allowed"] is True
+
+def test_v3_gate_rejects_five_confirmations_on_expiry_day():
+    result = _v3_entry_gate(
+        dec={"signal_strength": 70, "confidence": 70},
+        confluence={"direction": "BEARISH", "confluence_score": 70, "agreement_count": 5},
+        expiry_info={"days_left": 1},
+        market_data={"technicals": {"adx": 25}},
+        lifecycle_state="CONFIRMED_PUT",
+        lifecycle_active="PUT",
+    )
+    assert result["allowed"] is False
+    assert result.get("fresh_entry_allowed") is not True
+    assert "Expiry-day agreement 5 < 6" in result["reason"]
+
 
 def test_candidate_scoring_missing_market_open_forces_wait():
     from app.api.routes.strategy import _score_candidates

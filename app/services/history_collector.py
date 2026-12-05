@@ -25,6 +25,8 @@ are logged and skipped — they never crash the loop or block other symbols.
 import asyncio
 import time
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from app.config import settings
 from app.services.market_analyzer import MarketAnalyzer
@@ -36,7 +38,8 @@ from app.services.angel_one import (
 from app.services.ai_engine import AIEngine
 from app.services.history_service import save_market_snapshot
 from app.exceptions import AIProviderError, MarketDataError
-from app.utils.helpers import is_market_hours_ist
+from app.utils.helpers import is_market_hours_ist, NSE_HOLIDAYS
+from app.utils.market_session import derivative_chain_close_ist
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +222,22 @@ OPTION_CHAIN_SNAPSHOT_ROTATION_INTERVAL_SEC = 15.0
 OPTION_CHAIN_SNAPSHOT_START_DELAY_SEC = 45.0
 OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC = 60.0
 OPTION_CHAIN_SNAPSHOT_FOREGROUND_GRACE_SEC = 2.0
+IST = ZoneInfo("Asia/Kolkata")
+
+def _is_option_chain_market_hours_ist(now=None):
+    """Mixed-expiry index chains can remain active to the derivatives close."""
+    # Preserve the existing cash-session authority (and test overrides) during
+    # 09:15-15:30; apply the extra calendar window only after cash CTS closes.
+    if now is None and is_market_hours_ist():
+        return True
+    now = now.astimezone(IST) if now else datetime.now(IST)
+    if now.weekday() >= 5 or now.date() in NSE_HOLIDAYS.get(now.year, set()):
+        return False
+    market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    close_time = derivative_chain_close_ist(now.date())
+    market_close = now.replace(hour=close_time.hour, minute=close_time.minute, second=0, microsecond=0)
+    return market_open <= now <= market_close
+
 
 
 async def _wait_for_option_chain_foreground_grace() -> None:
@@ -231,7 +250,7 @@ async def _collect_option_chain_snapshot_once(
     symbol: str,
 ) -> bool:
     """Fetch one chain via the shared DataFetcher persistence path."""
-    if not is_market_hours_ist():
+    if not _is_option_chain_market_hours_ist():
         return False
 
     priority_token = set_angel_call_priority(ANGEL_PRIORITY_BACKGROUND)
@@ -287,7 +306,7 @@ async def run_periodic_option_chain_snapshots(
 
     while True:
         try:
-            if not is_market_hours_ist():
+            if not _is_option_chain_market_hours_ist():
                 await asyncio.sleep(OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC)
                 continue
 
@@ -461,7 +480,10 @@ async def run_periodic_paper_capture(analyzer: MarketAnalyzer) -> None:
 
     cycle_index = 0
     while True:
-        if not is_market_hours_ist():
+        # Mixed-expiry index options remain tradable until the derivatives
+        # close after cash CTS ends. The strategy route's own freshness and
+        # entry-authority gates still decide whether a new call is permitted.
+        if not _is_option_chain_market_hours_ist():
             await asyncio.sleep(PAPER_CAPTURE_CLOSED_RECHECK_SEC)
             continue
 
@@ -502,41 +524,78 @@ PAPER_OUTCOME_GRADING_START_DELAY_SEC = 90.0
 
 
 async def run_periodic_forward_paper_outcomes() -> None:
-    """Persist one outcome per eligible ledger entry and configured horizon."""
+    """Run forward and shadow outcome graders independently."""
     logger.info(
-        "Forward paper-outcome scheduler started: interval=%.1fs",
+        "Forward/shadow paper-outcome scheduler started: interval=%.1fs",
         PAPER_OUTCOME_GRADING_INTERVAL_SEC,
     )
+
     await asyncio.sleep(PAPER_OUTCOME_GRADING_START_DELAY_SEC)
 
     while True:
         started = asyncio.get_running_loop().time()
+
+        # Forward processor: independent import and execution.
         try:
-            # Lazy import keeps startup imports and service dependency edges small.
             from app.services.forward_paper_outcomes import (
                 process_forward_paper_outcomes,
             )
-
-            stats = await process_forward_paper_outcomes()
-            logger.info(
-                "Forward paper-outcome cycle complete: "
-                "ledger_seen=%s eligible=%s created=%s updated=%s "
-                "pending=%s matured=%s session_unavailable=%s",
-                stats.get("ledger_rows_seen", 0),
-                stats.get("eligible_entries", 0),
-                stats.get("outcome_rows_created", 0),
-                stats.get("outcome_rows_updated", 0),
-                stats.get("pending_rows", 0),
-                stats.get("matured_rows", 0),
-                stats.get("session_unavailable_rows", 0),
-            )
-            elapsed = asyncio.get_running_loop().time() - started
-            await asyncio.sleep(
-                max(0.0, PAPER_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
-            )
         except asyncio.CancelledError:
-            logger.info("Forward paper-outcome scheduler stopped")
             raise
         except Exception:
-            logger.exception("Forward paper-outcome grading iteration failed")
-            await asyncio.sleep(PAPER_OUTCOME_GRADING_INTERVAL_SEC)
+            logger.exception("Forward paper-outcome processor import failed")
+        else:
+            try:
+                stats = await process_forward_paper_outcomes()
+                logger.info(
+                    "Forward paper-outcome cycle complete: "
+                    "ledger_seen=%s eligible=%s created=%s updated=%s "
+                    "pending=%s matured=%s session_unavailable=%s",
+                    stats.get("ledger_rows_seen", 0),
+                    stats.get("eligible_entries", 0),
+                    stats.get("outcome_rows_created", 0),
+                    stats.get("outcome_rows_updated", 0),
+                    stats.get("pending_rows", 0),
+                    stats.get("matured_rows", 0),
+                    stats.get("session_unavailable_rows", 0),
+                )
+            except asyncio.CancelledError:
+                logger.info("Forward paper-outcome scheduler stopped")
+                raise
+            except Exception:
+                logger.exception("Forward paper-outcome grading failed")
+
+        # Shadow processor: independent import and execution.
+        try:
+            from app.services.forward_paper_outcomes import (
+                process_shadow_paper_outcomes,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Shadow paper-outcome processor import failed")
+        else:
+            try:
+                shadow_stats = await process_shadow_paper_outcomes()
+                logger.info(
+                    "Shadow paper-outcome cycle complete: "
+                    "seen=%s eligible=%s created=%s updated=%s "
+                    "pending=%s matured=%s session_unavailable=%s",
+                    shadow_stats.get("ledger_rows_seen", 0),
+                    shadow_stats.get("eligible_entries", 0),
+                    shadow_stats.get("outcome_rows_created", 0),
+                    shadow_stats.get("outcome_rows_updated", 0),
+                    shadow_stats.get("pending_rows", 0),
+                    shadow_stats.get("matured_rows", 0),
+                    shadow_stats.get("session_unavailable_rows", 0),
+                )
+            except asyncio.CancelledError:
+                logger.info("Shadow paper-outcome scheduler stopped")
+                raise
+            except Exception:
+                logger.exception("Shadow paper-outcome grading failed")
+
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(
+            max(0.0, PAPER_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
+        )

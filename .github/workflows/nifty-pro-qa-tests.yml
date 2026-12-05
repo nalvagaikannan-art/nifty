@@ -7,9 +7,14 @@ on:
       - nifty-pro-qa
       - nifty-pro-outcome-grouping
       - unified-app-worktree
+      - qa/integration-merge-candidate-20261204
+      - qa/cas2-expiry-aware-market-session-20261205
   pull_request:
     branches:
       - nifty-pro-qa
+      - unified-app-worktree
+      - qa/integration-merge-candidate-20261204
+      - qa/cas2-expiry-aware-market-session-20261205
   workflow_dispatch:
 
 permissions:
