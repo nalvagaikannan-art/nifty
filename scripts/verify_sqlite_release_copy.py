@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline, non-destructive SQLite schema rehearsal for a NIFTY release candidate.
 
-The supplied backup is opened read-only. SQLite's backup API creates a separate
-working clone; the candidate initializer is run only against that clone.
+The source backup is opened read-only. SQLite creates a separate working clone;
+the candidate startup initializer is run only against that clone.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import sqlite3
 import sys
 import tempfile
 from pathlib import Path
-
 
 CRITICAL_TABLES = (
     "daily_signal_ledger",
@@ -46,12 +45,12 @@ def open_readonly(path: Path) -> sqlite3.Connection:
 
 
 def quick_check(conn: sqlite3.Connection, label: str) -> None:
-    rows = conn.execute("PRAGMA quick_check").fetchall()
-    if rows != [("ok",)]:
-        raise RuntimeError(f"{label} PRAGMA quick_check failed: {rows[:20]}")
+    result = conn.execute("PRAGMA quick_check").fetchall()
+    if result != [("ok",)]:
+        raise RuntimeError(f"{label} PRAGMA quick_check failed: {result[:20]}")
 
 
-def user_schema(conn: sqlite3.Connection) -> dict:
+def schema_snapshot(conn: sqlite3.Connection) -> dict:
     objects = conn.execute(
         """
         SELECT type, name, tbl_name, sql
@@ -61,100 +60,96 @@ def user_schema(conn: sqlite3.Connection) -> dict:
         ORDER BY type, name
         """
     ).fetchall()
-    tables = {}
-    for (name,) in conn.execute(
+    columns = {}
+    names = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ):
-        columns = conn.execute(f'PRAGMA table_info("{name.replace(chr(34), chr(34)*2)}")').fetchall()
-        tables[name] = [tuple(row) for row in columns]
-    return {"objects": [tuple(row) for row in objects], "columns": tables}
+    ).fetchall()
+    for (name,) in names:
+        quoted = name.replace('"', '""')
+        columns[name] = [
+            tuple(row) for row in conn.execute(f'PRAGMA table_info("{quoted}")')
+        ]
+    return {"objects": [tuple(row) for row in objects], "columns": columns}
 
 
-def row_counts(conn: sqlite3.Connection) -> dict:
-    result = {}
-    existing = {
+def critical_row_counts(conn: sqlite3.Connection) -> dict:
+    tables = {
         row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )
     }
-    missing = [name for name in CRITICAL_TABLES if name not in existing]
+    missing = [name for name in CRITICAL_TABLES if name not in tables]
     if missing:
         raise RuntimeError(f"Required production tables are missing: {missing}")
-    for name in CRITICAL_TABLES:
-        result[name] = conn.execute(
-            f'SELECT COUNT(*) FROM "{name}"'
-        ).fetchone()[0]
-    return result
+    return {
+        name: conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+        for name in CRITICAL_TABLES
+    }
 
 
-def check_unique_ledger_key(conn: sqlite3.Connection) -> None:
+def check_ledger_key_unique(conn: sqlite3.Connection) -> None:
     columns = {
-        row[1] for row in conn.execute(
-            'PRAGMA table_info("daily_signal_ledger")'
-        )
+        row[1] for row in conn.execute('PRAGMA table_info("daily_signal_ledger")')
     }
     if "ledger_key" not in columns:
         raise RuntimeError("daily_signal_ledger.ledger_key is missing")
     duplicate = conn.execute(
         """
-        SELECT ledger_key, COUNT(*) AS n
-        FROM daily_signal_ledger
-        GROUP BY ledger_key
-        HAVING COUNT(*) > 1
-        LIMIT 1
+        SELECT ledger_key, COUNT(*) FROM daily_signal_ledger
+        GROUP BY ledger_key HAVING COUNT(*) > 1 LIMIT 1
         """
     ).fetchone()
     if duplicate:
-        raise RuntimeError(f"Duplicate daily_signal_ledger.ledger_key detected: {duplicate!r}")
+        raise RuntimeError(f"Duplicate daily_signal_ledger.ledger_key: {duplicate!r}")
 
 
-async def run_candidate_initializer(clone_path: Path) -> tuple[list[str], dict]:
-    # These must be set before importing any application module/settings.
-    os.environ["DATABASE_URL"] = ""
-    os.environ["SQLITE_DB_PATH"] = str(clone_path.resolve())
-    os.environ["ENV"] = "release_rehearsal"
-    os.environ["HISTORY_COLLECTOR_INTERVAL_MINUTES"] = "0"
-    os.environ["GEMINI_API_KEY"] = ""
-    os.environ["OPENAI_API_KEY"] = ""
-    os.environ["DEEPSEEK_API_KEY"] = ""
-    os.environ["ANGEL_API_KEY"] = ""
-    os.environ["ANGEL_CLIENT_ID"] = ""
-    os.environ["ANGEL_PASSWORD"] = ""
-    os.environ["ANGEL_TOTP_SECRET"] = ""
-    os.environ["KITE_API_KEY"] = ""
-    os.environ["KITE_API_SECRET"] = ""
-    os.environ["KITE_ACCESS_TOKEN"] = ""
+async def initialize_candidate_schema(clone_path: Path) -> dict:
+    # Set these before importing any application module/settings.
+    os.environ.update({
+        "DATABASE_URL": "",
+        "SQLITE_DB_PATH": str(clone_path.resolve()),
+        "ENV": "release_rehearsal",
+        "HISTORY_COLLECTOR_INTERVAL_MINUTES": "0",
+        "GEMINI_API_KEY": "",
+        "OPENAI_API_KEY": "",
+        "DEEPSEEK_API_KEY": "",
+        "ANGEL_API_KEY": "",
+        "ANGEL_CLIENT_ID": "",
+        "ANGEL_PASSWORD": "",
+        "ANGEL_TOTP_SECRET": "",
+        "KITE_API_KEY": "",
+        "KITE_API_SECRET": "",
+        "KITE_ACCESS_TOKEN": "",
+    })
 
-    # Import the same application startup registration path used by the test.
+    # Match the application's actual startup model-registration path.
     import app.main  # noqa: F401
     from app.database import Base, engine
     from app.db_lifecycle import initialize_database_schema
 
     try:
         await initialize_database_schema(engine, Base.metadata)
-        expected_indexes = {}
+        indexes = {}
         for table_name in NEW_TABLES:
             table = Base.metadata.tables.get(table_name)
             if table is None:
                 raise RuntimeError(f"Candidate ORM metadata does not define {table_name}")
-            expected_indexes[table_name] = sorted(
+            indexes[table_name] = sorted(
                 index.name for index in table.indexes if index.name
             )
-        return list(NEW_TABLES), expected_indexes
+        return indexes
     finally:
         await engine.dispose()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Rehearse candidate SQLite startup schema on a separate clone; source backup stays read-only."
+        description="Rehearse candidate SQLite startup schema on a temporary clone; source backup remains read-only."
     )
-    parser.add_argument("backup", type=Path, help="Path to the verified production SQLite backup")
-    parser.add_argument(
-        "--work-dir", type=Path, required=True,
-        help="Directory with enough free space for a full temporary database clone",
-    )
+    parser.add_argument("backup", type=Path, help="Verified production SQLite backup path")
+    parser.add_argument("--work-dir", type=Path, required=True,
+                        help="Temporary workspace with sufficient free disk space")
     args = parser.parse_args()
 
     source = args.backup.expanduser().resolve()
@@ -162,35 +157,37 @@ def main() -> int:
     if not source.is_file():
         parser.error(f"Backup file does not exist: {source}")
     work_dir.mkdir(parents=True, exist_ok=True)
+
     source_size = source.stat().st_size
     required_free = int(source_size * 1.25) + 512 * 1024 * 1024
     free = shutil.disk_usage(work_dir).free
     if free < required_free:
         parser.error(
-            f"Insufficient free space in {work_dir}: {free:,} bytes available; "
+            f"Insufficient free space: {free:,} bytes available; "
             f"at least {required_free:,} bytes required"
         )
 
     wal_path = Path(str(source) + "-wal")
     if wal_path.exists() and wal_path.stat().st_size:
         parser.error(
-            f"Backup has a non-empty WAL sidecar ({wal_path}). Use a consistent, "
-            "checkpointed backup set or create a SQLite backup first; do not ignore the WAL."
+            f"Non-empty WAL sidecar found: {wal_path}. Use a consistent, "
+            "checkpointed backup set; do not ignore the WAL."
         )
 
     source_hash_before = sha256_file(source)
     temp_context = tempfile.TemporaryDirectory(
         prefix="nifty_sqlite_release_rehearsal_", dir=work_dir
     )
-    temp = Path(temp_context.name)
-    clone = temp / "candidate_rehearsal.sqlite3"
+    clone = Path(temp_context.name) / "candidate_rehearsal.sqlite3"
+
     try:
         source_conn = open_readonly(source)
         try:
             quick_check(source_conn, "source backup")
-            before_counts = row_counts(source_conn)
-            check_unique_ledger_key(source_conn)
-            before_schema = user_schema(source_conn)
+            before_counts = critical_row_counts(source_conn)
+            check_ledger_key_unique(source_conn)
+            before_schema = schema_snapshot(source_conn)
+
             target_conn = sqlite3.connect(clone)
             try:
                 source_conn.backup(target_conn, pages=2048, sleep=0.05)
@@ -203,79 +200,82 @@ def main() -> int:
         clone_conn = open_readonly(clone)
         try:
             quick_check(clone_conn, "working clone")
-            if row_counts(clone_conn) != before_counts:
-                raise RuntimeError("Critical table row counts changed during SQLite backup")
-            if user_schema(clone_conn) != before_schema:
-                raise RuntimeError("Schema differs between source backup and working clone")
+            if critical_row_counts(clone_conn) != before_counts:
+                raise RuntimeError("Critical row counts changed during backup cloning")
+            if schema_snapshot(clone_conn) != before_schema:
+                raise RuntimeError("Source and working-clone schemas differ")
         finally:
             clone_conn.close()
 
-        new_tables, expected_indexes = asyncio.run(run_candidate_initializer(clone))
+        expected_indexes = asyncio.run(initialize_candidate_schema(clone))
+
         after_conn = open_readonly(clone)
         try:
-        quick_check(after_conn, "post-initializer clone")
-        after_counts = row_counts(after_conn)
-        if after_counts != before_counts:
-            raise RuntimeError(
-                f"Critical row counts changed: before={before_counts}, after={after_counts}"
-            )
-        after_schema = user_schema(after_conn)
-        # Existing objects and column definitions must remain byte-for-byte identical.
-        before_objects = before_schema["objects"]
-        before_columns = before_schema["columns"]
-        after_objects = after_schema["objects"]
-        after_columns = after_schema["columns"]
-        for name, columns in before_columns.items():
-            if after_columns.get(name) != columns:
-                raise RuntimeError(f"Existing table columns changed: {name}")
-        after_object_set = set(after_objects)
-        missing_existing = [obj for obj in before_objects if obj not in after_object_set]
-        if missing_existing:
-            raise RuntimeError(f"Existing schema objects disappeared: {missing_existing[:20]}")
+            quick_check(after_conn, "post-initializer clone")
+            after_counts = critical_row_counts(after_conn)
+            if after_counts != before_counts:
+                raise RuntimeError(
+                    f"Critical row counts changed: before={before_counts}, after={after_counts}"
+                )
 
-        tables_now = {
-            row[0] for row in after_conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-        }
-        missing_new = sorted(set(new_tables) - tables_now)
-        if missing_new:
-            raise RuntimeError(f"Candidate tables were not created: {missing_new}")
+            after_schema = schema_snapshot(after_conn)
+            for table, columns in before_schema["columns"].items():
+                if after_schema["columns"].get(table) != columns:
+                    raise RuntimeError(f"Existing table columns changed: {table}")
 
-        index_names = {
-            row[0] for row in after_conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='index'"
-            )
-        }
-        missing_indexes = {
-            table: [name for name in names if name not in index_names]
-            for table, names in expected_indexes.items()
-        }
-        missing_indexes = {k: v for k, v in missing_indexes.items() if v}
-        if missing_indexes:
-            raise RuntimeError(f"Candidate indexes missing after initialization: {missing_indexes}")
-            check_unique_ledger_key(after_conn)
+            after_objects = set(after_schema["objects"])
+            missing_objects = [
+                item for item in before_schema["objects"] if item not in after_objects
+            ]
+            if missing_objects:
+                raise RuntimeError(
+                    f"Existing schema objects disappeared: {missing_objects[:20]}"
+                )
+
+            tables_now = {
+                row[0] for row in after_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            missing_tables = sorted(set(NEW_TABLES) - tables_now)
+            if missing_tables:
+                raise RuntimeError(f"Candidate tables not created: {missing_tables}")
+
+            indexes_now = {
+                row[0] for row in after_conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'"
+                )
+            }
+            missing_indexes = {
+                table: [name for name in names if name not in indexes_now]
+                for table, names in expected_indexes.items()
+            }
+            missing_indexes = {k: v for k, v in missing_indexes.items() if v}
+            if missing_indexes:
+                raise RuntimeError(f"Candidate indexes missing: {missing_indexes}")
+
+            check_ledger_key_unique(after_conn)
         finally:
             after_conn.close()
 
         source_hash_after = sha256_file(source)
         if source_hash_after != source_hash_before:
-            raise RuntimeError("Source backup SHA-256 changed during rehearsal; investigate source access")
+            raise RuntimeError("Source backup SHA-256 changed during rehearsal")
 
         print(json.dumps({
-        "status": "PASS",
-        "source_backup": str(source),
-        "source_sha256_before_and_after": source_hash_before,
-        "source_bytes": source_size,
-        "working_clone_sha256_before_schema_init": clone_hash_before,
-        "critical_row_counts_before_and_after": before_counts,
-        "new_tables_verified": sorted(new_tables),
-        "new_table_indexes_verified": expected_indexes,
-        "existing_schema_objects_preserved": len(before_schema["objects"]),
-        "existing_table_column_definitions_preserved": len(before_schema["columns"]),
-        "source_backup_modified": False,
-        "production_host_or_service_accessed": False,
-        "note": "This is an offline rehearsal against the supplied backup copy, not live-provider or deployment approval."
+            "status": "PASS",
+            "source_backup": str(source),
+            "source_sha256_before_and_after": source_hash_before,
+            "source_bytes": source_size,
+            "working_clone_sha256_before_schema_init": clone_hash_before,
+            "critical_row_counts_before_and_after": before_counts,
+            "new_tables_verified": sorted(NEW_TABLES),
+            "new_table_indexes_verified": expected_indexes,
+            "existing_schema_objects_preserved": len(before_schema["objects"]),
+            "existing_table_column_definitions_preserved": len(before_schema["columns"]),
+            "source_backup_modified": False,
+            "production_host_or_service_accessed": False,
+            "note": "Offline backup rehearsal only; this does not validate live providers or authorize deployment.",
         }, indent=2))
         return 0
     finally:
