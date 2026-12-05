@@ -68,3 +68,23 @@ def test_mixed_expiry_chain_session_can_continue_to_1545():
     now = datetime(2026, 12, 7, 10, 10).replace(tzinfo=timezone.utc)  # 15:40 IST
     assert _is_option_chain_market_hours_ist(now) is True
     assert derivative_chain_close_ist(date(2026, 12, 7)) == time(15, 45)
+
+
+def test_dashboard_derivatives_status_uses_mixed_expiry_chain_window():
+    from app.api.routes.dashboard import _is_derivatives_chain_open_ist
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    before_cas2 = datetime(2026, 12, 4, 15, 40, tzinfo=ist)
+    after_cash_close = datetime(2026, 12, 7, 15, 40, tzinfo=ist)
+    after_derivatives_close = datetime(2026, 12, 7, 15, 46, tzinfo=ist)
+    expiry_day_chain = datetime(2026, 12, 7, 15, 40, tzinfo=ist)
+    holiday = datetime(2026, 12, 25, 10, 0, tzinfo=ist)
+
+    assert _is_derivatives_chain_open_ist(before_cas2) is False
+    assert _is_derivatives_chain_open_ist(after_cash_close) is True
+    assert _is_derivatives_chain_open_ist(after_derivatives_close) is False
+    # Mixed-expiry chain remains available; the expiring contract itself
+    # is separately stopped at 15:30 by derivative_session_close_ist().
+    assert _is_derivatives_chain_open_ist(expiry_day_chain) is True
+    assert _is_derivatives_chain_open_ist(holiday) is False
