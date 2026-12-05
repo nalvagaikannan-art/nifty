@@ -19,7 +19,10 @@ from app.services.angel_one import (
     set_angel_call_priority,
 )
 from app.utils.helpers import NSE_HOLIDAYS, now_ist
-from app.utils.market_session import derivative_session_close_ist
+from app.utils.market_session import (
+    NSE_CAS2_EFFECTIVE_DATE,
+    derivative_session_close_ist,
+)
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -30,6 +33,25 @@ VWAP_START = clock_time(15, 15)
 VWAP_END = clock_time(15, 45)
 VWAP_EXPECTED_BARS = 30
 VWAP_MIN_COVERAGE = 0.90
+
+
+def _daily_futures_vwap_window(session_date, symbol, expiry):
+    """Return the supported daily-close VWAP window, or None if unverified.
+
+    Before CAS 2.0 the futures session ended at 15:30, so its final
+    half-hour was 15:00-15:30. From CAS 2.0, NSE specifies 15:15-15:45
+    for derivatives daily closing-price VWAP. Expiring index contracts
+    cease trading at 15:30, so do not substitute the distinct 15:00-15:30
+    futures reference-price or underlying-index settlement windows.
+    """
+    if session_date < NSE_CAS2_EFFECTIVE_DATE:
+        return clock_time(15, 0), clock_time(15, 30)
+    close_time = derivative_session_close_ist(
+        session_date, symbol=symbol, expiry=expiry
+    )
+    if close_time <= clock_time(15, 30):
+        return None
+    return VWAP_START, VWAP_END
 
 
 def _parse_candle_timestamp(value):
@@ -307,10 +329,27 @@ async def get_daily_futures_vwap_estimate(symbol, session_date):
     contract_close = derivative_session_close_ist(
         session_date, symbol=symbol, expiry=identity[3]
     )
-    if contract_close <= clock_time(15, 30):
-        window_start, window_end = clock_time(15, 0), clock_time(15, 30)
-    else:
-        window_start, window_end = VWAP_START, VWAP_END
+    window = _daily_futures_vwap_window(session_date, symbol, identity[3])
+    if window is None:
+        return {
+            "status": "unavailable",
+            "reason": "expiring_index_contract_does_not_cover_daily_closing_vwap_window",
+            "vwap_estimate": None,
+            "window_start_ist": None,
+            "window_end_ist": None,
+            "contract": identity[2],
+            "expiry": identity[3],
+            "exchange": identity[0],
+            "instrument_token": identity[1],
+            "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
+            "note": (
+                "NSE derivatives daily closing-price VWAP window is 15:15-15:45. "
+                "This index contract ceases trading at 15:30; the separate "
+                "15:00-15:30 futures reference-price and underlying-index "
+                "settlement windows are not substituted."
+            ),
+        }
+    window_start, window_end = window
     estimate = calculate_broker_candle_vwap_estimate(
         candles, session_date, window_start=window_start, window_end=window_end
     )
