@@ -113,8 +113,11 @@ async def test_report_creates_observational_payload(monkeypatch):
     assert sessions["equity_cash_cts"] == "09:15-15:30 IST"
     assert sessions["equity_derivatives_normal_session"] == "09:15-15:45 IST"
     assert sessions["index_derivatives_expiry_day_exception"] == "09:15-15:30 IST"
-    assert sessions["index_expiry_settlement_underlying_vwap"] == "15:00-15:30 IST"
+    assert sessions["index_expiry_settlement_underlying_vwap"].startswith("15:00-15:30 IST")
+    assert sessions["futures_cas_reference_price_vwap"].startswith("15:15-15:30 IST")
+    assert sessions["vwap_windows_are_distinct"] is True
     assert "not index option contracts" in sessions["cas_applies_to"]
+    assert "unavailable for expiring index" in saved.payload["data_basis"]["futures_closing_vwap"]
 
 
 @pytest.mark.asyncio
