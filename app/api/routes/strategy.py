@@ -1605,6 +1605,8 @@ async def strike_recommendation(
     if opportunity_candidate in ("BUY CE", "BUY PE", "SELL CE", "SELL PE"):
         _opportunity_side = "CALL" if opportunity_candidate.endswith("CE") else "PUT"
         _opportunity_spot = market_data.get("spot") or {}
+        if not isinstance(_opportunity_spot, dict):
+            _opportunity_spot = {}
         await record_opportunity(
             timestamp=market_data.get("timestamp"),
             exchange="BSE" if symbol.upper() == "SENSEX" else "NSE",
