@@ -118,6 +118,9 @@ async def generate_daily_closing_report(now=None):
                 item["ledger_performance"] = await compute_ledger_performance(
                     symbol, days=15, horizon_minutes=60
                 )
+            except Exception as exc:
+                logger.exception("Daily report ledger performance failed for %s", symbol)
+                item["ledger_performance_error"] = str(exc)
 
             try:
                 from app.services.futures_candle_store import get_daily_futures_vwap_estimate
@@ -132,9 +135,6 @@ async def generate_daily_closing_report(now=None):
                     "vwap_estimate": None,
                     "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
                 }
-            except Exception as exc:
-                logger.exception("Daily report ledger performance failed for %s", symbol)
-                item["ledger_performance_error"] = str(exc)
 
             item["status"] = (
                 "ok"
