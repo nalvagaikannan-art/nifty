@@ -3547,6 +3547,27 @@ function ltLoadDailyClosingReport(){
       generated.textContent = 'Generated: ' + (report.generated_at_ist || payload.timestamp || '--') + ' IST';
       host.appendChild(generated);
 
+      var bestCall = report.historical_best_call || {};
+      var bestPanel = document.createElement('div');
+      bestPanel.style.cssText = 'padding:10px;margin-bottom:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+      var bestTitle = document.createElement('strong');
+      bestTitle.textContent = 'Historical Best Call · Paper Outcomes (not a live signal)';
+      bestPanel.appendChild(bestTitle);
+      var bestText = document.createElement('div');
+      bestText.style.cssText = 'margin-top:6px;color:var(--lt-text2);';
+      if(bestCall.status === 'available' && bestCall.best){
+        var winner = bestCall.best;
+        bestText.textContent = winner.symbol + ' · ' + winner.action + ' · Net accuracy ' + winner.net_accuracy_pct + '% · Samples ' + winner.sample_count + ' · Avg net return ' + winner.average_net_return_pct + '%';
+      } else {
+        bestText.textContent = 'போதுமான matured, risk-approved option paper outcomes இல்லை. தரவரிசை காட்டப்படவில்லை.';
+      }
+      bestPanel.appendChild(bestText);
+      var bestBasis = document.createElement('div');
+      bestBasis.style.cssText = 'font-size:11px;margin-top:5px;color:var(--lt-text3);';
+      bestBasis.textContent = 'Minimum ' + (bestCall.minimum_samples_per_symbol_action || 5) + ' matured samples per symbol/action; estimated round-trip costs deducted.';
+      bestPanel.appendChild(bestBasis);
+      host.appendChild(bestPanel);
+
       var grid = document.createElement('div');
       grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;';
       var symbols = report.symbols || {};
