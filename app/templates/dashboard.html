@@ -1016,7 +1016,8 @@
       <span class="lt-status-group" id="lt-status-group" title="Click to refresh status">
         <span class="lt-live-dot unavail" id="lt-status-ai">● AI</span>
         <span class="lt-live-dot unavail" id="lt-status-angel">● Angel One</span>
-        <span class="lt-live-dot unavail" id="lt-status-market">● Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-market">● Cash Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-derivatives" title="Mixed-expiry index option chain; expiring contracts close at 15:30">● Derivatives</span>
       </span>
       <span class="lt-status-checked" id="lt-status-checked" title="Backend status check time, not quote freshness">Status check --:--:--</span>
       <span class="lt-time" id="lt-clock">--:-- --</span>
@@ -1937,12 +1938,15 @@ function ltUpdateStatus(){
 
       var mkt = document.getElementById('lt-status-market');
       mkt.className = 'lt-live-dot ' + (s.market_open ? 'live' : 'unavail');
-      mkt.textContent = s.market_open ? '● Market Open' : '● Market Closed';
+      mkt.textContent = s.market_open ? '● Cash Open' : '● Cash Closed';
+      var derivatives = document.getElementById('lt-status-derivatives');
+      derivatives.className = 'lt-live-dot ' + (s.derivatives_chain_open ? 'live' : 'unavail');
+      derivatives.textContent = s.derivatives_chain_open ? '● Derivatives Open' : '● Derivatives Closed';
       var checked = document.getElementById('lt-status-checked');
       if(checked) checked.textContent = 'Status check ' + new Date().toLocaleTimeString('en-IN',{hour12:false});
     })
     .catch(function(){
-      ['lt-status-ai','lt-status-angel','lt-status-market'].forEach(function(id){
+      ['lt-status-ai','lt-status-angel','lt-status-market','lt-status-derivatives'].forEach(function(id){
         var el = document.getElementById(id);
         el.className = 'lt-live-dot unavail';
       });
