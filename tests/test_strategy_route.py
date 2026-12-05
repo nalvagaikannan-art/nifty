@@ -426,6 +426,8 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert normal_result["strikes"] == []
     assert normal_result["opportunity_action"] == "BUY CE"
     assert normal_result["opportunity_entry_status"] == "ANALYSIS_ONLY"
+    assert normal_result["fresh_entry_allowed"] is False
+    assert normal_result["entry_risk_status"] == "ANALYSIS_ONLY"
     assert normal_result["opportunity_strikes"]  # visible for analysis, not paper-entry eligible
     assert normal_result["price_levels"] is None
     assert normal_result["strategy_detail"] is None
@@ -495,6 +497,8 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert confirmed_result["signal_action"] == "BUY CE"
     assert confirmed_result["opportunity_action"] == "BUY CE"
     assert confirmed_result["opportunity_entry_status"] == "PAPER_ENTRY_ALLOWED"
+    assert confirmed_result["fresh_entry_allowed"] is True
+    assert confirmed_result["entry_risk_status"] == "APPROVED"
     assert confirmed_result["entry_gate"]["fresh_entry_allowed"] is True
     assert len(ledger_calls) == 2
 
