@@ -153,3 +153,41 @@ async def test_invalid_commodity_path_is_rejected(client, path):
     http, _ = client
     response = await http.get(path)
     assert response.status_code in (400, 404)
+
+
+async def test_directional_mcx_analysis_is_saved_as_opportunity_not_trade(client, monkeypatch):
+    http, _ = client
+    saved = []
+
+    async def capture(**payload):
+        saved.append(payload)
+        return {"id": 1, "duplicate": False}
+
+    monkeypatch.setattr(mcx, "record_opportunity", capture)
+    monkeypatch.setattr(mcx, "analyze_mcx_futures", lambda candles, contract: {
+        "action": "LONG_FUTURES",
+        "eligible": True,
+        "reason": "test trend confirmation",
+        "source": "angel_one_mcx_candles",
+        "last_candle_at": datetime.now(IST).isoformat(),
+        "candle_age_seconds": 30,
+        "ltp_reference": 1000.0,
+        "rsi14": 60,
+        "ema9": 1001,
+        "ema21": 999,
+        "atr14": 4,
+        "risk_reward": 2,
+        "stop_reference": 994,
+        "target_reference": 1012,
+        "execution_enabled": False,
+    })
+    response = await http.get("/api/mcx/futures/GOLD/analysis")
+    assert response.status_code == 200
+    assert len(saved) == 1
+    assert saved[0]["exchange"] == "MCX"
+    assert saved[0]["instrument_type"] == "FUTCOM"
+    assert saved[0]["instrument_token"] == "123"
+    assert saved[0]["direction"] == "LONG"
+    assert saved[0]["opportunity_action"] == "BUY FUTURES"
+    assert saved[0]["risk_status"] == "UNASSESSED"
+    assert response.json()["execution_enabled"] is False
