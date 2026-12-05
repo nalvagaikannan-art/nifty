@@ -586,3 +586,31 @@ main { width: min(100% - 0px, 1560px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+
+/* ── Dashboard quick-start guide ── */
+#lt-quick-guide {
+  margin: 0 0 12px; padding: 16px 18px; background: #fff;
+  border: 1px solid var(--lt-border); border-radius: var(--lt-radius);
+  box-shadow: var(--lt-shadow); color: var(--lt-text);
+}
+.lt-guide-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+.lt-guide-heading h2 { margin:3px 0 0; font-size:16px; font-weight:850; color:var(--lt-text); }
+.lt-guide-eyebrow { font-size:10px; font-weight:850; letter-spacing:.11em; color:var(--lt-text3); }
+.lt-guide-heading a,.lt-guide-footer a { color:var(--lt-blue); font-size:12px; font-weight:800; text-decoration:none; }
+.lt-guide-heading a:hover,.lt-guide-footer a:hover { text-decoration:underline; }
+.lt-guide-steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+.lt-guide-steps article { display:flex; align-items:flex-start; gap:9px; min-width:0; padding:11px; background:var(--lt-gray-bg); border:1px solid var(--lt-gray-bd); border-radius:10px; }
+.lt-guide-number { flex:0 0 28px; height:28px; display:grid; place-items:center; border-radius:8px; background:#EFF6FF; color:#1D4ED8; font-size:11px; font-weight:900; }
+.lt-guide-steps strong { display:block; color:var(--lt-text); font-size:12px; line-height:1.45; }
+.lt-guide-steps p { margin:4px 0 0; color:var(--lt-text2); font-size:11px; line-height:1.55; }
+.lt-guide-footer { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:11px; padding-top:10px; border-top:1px solid var(--lt-border); }
+.lt-guide-footer span { color:var(--lt-text2); font-size:11px; line-height:1.5; }
+@media(max-width:1050px) { .lt-guide-steps { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:560px) {
+  #lt-quick-guide { padding:13px; }
+  .lt-guide-steps { grid-template-columns:1fr; }
+  .lt-guide-steps article { padding:10px; }
+  .lt-guide-heading h2 { font-size:15px; }
+  .lt-guide-footer { align-items:flex-start; flex-direction:column; }
+}
