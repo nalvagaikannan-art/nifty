@@ -56,8 +56,10 @@ def _parse_candle_timestamp(value):
     return parsed.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def calculate_broker_candle_vwap_estimate(candles, session_date):
-    """Typical-price x volume estimate; reject incomplete 15:15–15:45 windows."""
+def calculate_broker_candle_vwap_estimate(
+    candles, session_date, *, window_start=VWAP_START, window_end=VWAP_END,
+):
+    """Typical-price x volume estimate; reject incomplete session windows."""
     by_timestamp = {}
     for candle in candles or []:
         ts = candle.get("timestamp")
@@ -68,7 +70,7 @@ def calculate_broker_candle_vwap_estimate(candles, session_date):
         if ts is None:
             continue
         local = ts.replace(tzinfo=timezone.utc).astimezone(IST)
-        if local.date() != session_date or not (VWAP_START <= local.time() < VWAP_END):
+        if local.date() != session_date or not (window_start <= local.time() < window_end):
             continue
         try:
             high = float(candle["high"])
@@ -263,8 +265,9 @@ async def run_periodic_futures_candle_collection():
 
 async def get_daily_futures_vwap_estimate(symbol, session_date):
     """Read one exact session/contract's stored bars and return a quality-gated estimate."""
-    start_local = datetime.combine(session_date, VWAP_START, tzinfo=IST)
-    end_local = datetime.combine(session_date, VWAP_END, tzinfo=IST)
+    # Query the superset needed by both the 15:30 and 15:45 contract closes.
+    start_local = datetime.combine(session_date, clock_time(15, 0), tzinfo=IST)
+    end_local = datetime.combine(session_date, clock_time(15, 45), tzinfo=IST)
     start_utc = start_local.astimezone(timezone.utc).replace(tzinfo=None)
     end_utc = end_local.astimezone(timezone.utc).replace(tzinfo=None)
     async with AsyncSessionLocal() as session:
@@ -301,8 +304,19 @@ async def get_daily_futures_vwap_estimate(symbol, session_date):
     # Never combine records across contract identities; use the contract with
     # the most observations in this requested window.
     identity, candles = max(by_contract.items(), key=lambda item: len(item[1]))
-    estimate = calculate_broker_candle_vwap_estimate(candles, session_date)
+    contract_close = derivative_session_close_ist(
+        session_date, symbol=symbol, expiry=identity[3]
+    )
+    if contract_close <= clock_time(15, 30):
+        window_start, window_end = clock_time(15, 0), clock_time(15, 30)
+    else:
+        window_start, window_end = VWAP_START, VWAP_END
+    estimate = calculate_broker_candle_vwap_estimate(
+        candles, session_date, window_start=window_start, window_end=window_end
+    )
     estimate.update({
+        "window_start_ist": window_start.isoformat(),
+        "window_end_ist": window_end.isoformat(),
         "contract": identity[2],
         "expiry": identity[3],
         "exchange": identity[0],
