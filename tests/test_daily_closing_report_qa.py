@@ -314,3 +314,71 @@ async def test_report_marks_missing_symbol_data_without_grading_it(monkeypatch):
     assert symbols["SENSEX"]["data_coverage"]["market_data_rows"] == 0
     assert "ledger_performance" not in symbols["SENSEX"]
     assert symbols["SENSEX"]["futures_closing_vwap_estimate"]["vwap_estimate"] is None
+
+
+def test_historical_best_call_requires_minimum_matured_net_samples():
+    def symbol_item(action, count, *, status="ok", net_grade="correct"):
+        return {
+            "status": status,
+            "data_coverage": {"market_data_rows": 100},
+            "ledger_performance": {
+                "fresh_entry_performance": {
+                    "contract_episode_results": [
+                        {
+                            "status": "graded",
+                            "action": action,
+                            "premium_net_grade": net_grade,
+                            "premium_net_return_pct": 1.25 if net_grade == "correct" else -1.1,
+                        }
+                        for _ in range(count)
+                    ]
+                }
+            },
+        }
+
+    symbols = {
+        "NIFTY": symbol_item("BUY CE", 5),
+        "BANKNIFTY": symbol_item("BUY PE", 4),
+        "FINNIFTY": symbol_item("BUY CE", 8, status="partial"),
+        "SENSEX": {
+            "status": "ok",
+            "data_coverage": {"market_data_rows": 100},
+            "ledger_performance": {
+                "fresh_entry_performance": {
+                    "contract_episode_results": [
+                        {"status": "pending", "action": "BUY PE", "premium_net_grade": "correct", "premium_net_return_pct": 2.0}
+                        for _ in range(10)
+                    ]
+                }
+            },
+        },
+    }
+
+    result = report._historical_best_call(symbols, min_samples=5)
+    assert result["status"] == "available"
+    assert result["is_live_signal"] is False
+    assert result["best"]["symbol"] == "NIFTY"
+    assert result["best"]["action"] == "BUY CE"
+    assert result["best"]["sample_count"] == 5
+    assert len(result["candidates"]) == 1
+
+
+def test_historical_best_call_fails_closed_when_samples_are_insufficient():
+    symbols = {
+        "NIFTY": {
+            "status": "ok",
+            "data_coverage": {"market_data_rows": 1},
+            "ledger_performance": {
+                "fresh_entry_performance": {
+                    "contract_episode_results": [
+                        {"status": "graded", "action": "BUY CE", "premium_net_grade": "correct", "premium_net_return_pct": 1.0}
+                        for _ in range(4)
+                    ]
+                }
+            },
+        }
+    }
+    result = report._historical_best_call(symbols, min_samples=5)
+    assert result["status"] == "insufficient_data"
+    assert result["best"] is None
+    assert result["candidates"] == []
