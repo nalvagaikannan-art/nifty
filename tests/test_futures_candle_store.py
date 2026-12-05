@@ -106,9 +106,9 @@ def test_futures_candle_model_keeps_contract_identity_and_separate_table():
 
 
 
-def test_futures_vwap_estimate_supports_legacy_and_expiry_1500_to_1530_window():
+def test_vwap_calculator_supports_explicit_1500_to_1530_window():
     bars = _bars(start_time=(15, 0))
-    # A post-close candle must not contaminate the 15:00-15:30 estimate.
+    # The generic calculator respects an explicitly supplied 15:00-15:30 window.
     bars.append({
         "timestamp": datetime(2026, 12, 7, 15, 30, tzinfo=IST),
         "high": 900.0,
