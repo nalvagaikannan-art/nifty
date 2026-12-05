@@ -179,26 +179,40 @@ def main() -> int:
         )
 
     source_hash_before = sha256_file(source)
-    with open_readonly(source) as source_conn:
-        quick_check(source_conn, "source backup")
-        before_counts = row_counts(source_conn)
-        check_unique_ledger_key(source_conn)
-        before_schema = user_schema(source_conn)
-        with tempfile.TemporaryDirectory(prefix="nifty_sqlite_release_rehearsal_", dir=work_dir) as temp:
-            clone = Path(temp) / "candidate_rehearsal.sqlite3"
-            with sqlite3.connect(clone) as target_conn:
+    temp_context = tempfile.TemporaryDirectory(
+        prefix="nifty_sqlite_release_rehearsal_", dir=work_dir
+    )
+    temp = Path(temp_context.name)
+    clone = temp / "candidate_rehearsal.sqlite3"
+    try:
+        source_conn = open_readonly(source)
+        try:
+            quick_check(source_conn, "source backup")
+            before_counts = row_counts(source_conn)
+            check_unique_ledger_key(source_conn)
+            before_schema = user_schema(source_conn)
+            target_conn = sqlite3.connect(clone)
+            try:
                 source_conn.backup(target_conn, pages=2048, sleep=0.05)
+            finally:
+                target_conn.close()
+        finally:
+            source_conn.close()
 
-    clone_hash_before = sha256_file(clone)
-    with open_readonly(clone) as clone_conn:
-        quick_check(clone_conn, "working clone")
-        if row_counts(clone_conn) != before_counts:
-            raise RuntimeError("Critical table row counts changed during SQLite backup")
-        if user_schema(clone_conn) != before_schema:
-            raise RuntimeError("Schema differs between source backup and working clone")
+        clone_hash_before = sha256_file(clone)
+        clone_conn = open_readonly(clone)
+        try:
+            quick_check(clone_conn, "working clone")
+            if row_counts(clone_conn) != before_counts:
+                raise RuntimeError("Critical table row counts changed during SQLite backup")
+            if user_schema(clone_conn) != before_schema:
+                raise RuntimeError("Schema differs between source backup and working clone")
+        finally:
+            clone_conn.close()
 
-    new_tables, expected_indexes = asyncio.run(run_candidate_initializer(clone))
-    with open_readonly(clone) as after_conn:
+        new_tables, expected_indexes = asyncio.run(run_candidate_initializer(clone))
+        after_conn = open_readonly(clone)
+        try:
         quick_check(after_conn, "post-initializer clone")
         after_counts = row_counts(after_conn)
         if after_counts != before_counts:
@@ -240,13 +254,15 @@ def main() -> int:
         missing_indexes = {k: v for k, v in missing_indexes.items() if v}
         if missing_indexes:
             raise RuntimeError(f"Candidate indexes missing after initialization: {missing_indexes}")
-        check_unique_ledger_key(after_conn)
+            check_unique_ledger_key(after_conn)
+        finally:
+            after_conn.close()
 
-    source_hash_after = sha256_file(source)
-    if source_hash_after != source_hash_before:
-        raise RuntimeError("Source backup SHA-256 changed during rehearsal; investigate source access")
+        source_hash_after = sha256_file(source)
+        if source_hash_after != source_hash_before:
+            raise RuntimeError("Source backup SHA-256 changed during rehearsal; investigate source access")
 
-    print(json.dumps({
+        print(json.dumps({
         "status": "PASS",
         "source_backup": str(source),
         "source_sha256_before_and_after": source_hash_before,
@@ -260,8 +276,10 @@ def main() -> int:
         "source_backup_modified": False,
         "production_host_or_service_accessed": False,
         "note": "This is an offline rehearsal against the supplied backup copy, not live-provider or deployment approval."
-    }, indent=2))
-    return 0
+        }, indent=2))
+        return 0
+    finally:
+        temp_context.cleanup()
 
 
 if __name__ == "__main__":
