@@ -338,15 +338,21 @@ def _reset_measurements(outcome, snapshot, capture, row):
 
 
 def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_complete=True):
-    """Grade only observed sampled SL crossings; never infer an actual fill."""
+    """Grade sampled target/SL barriers; never infer an actual fill."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    risk = snapshot.get("risk") if isinstance(snapshot.get("risk"), dict) else {}
     result = {
         "status": "UNAVAILABLE",
         "first_barrier": None,
         "stop_loss_status": "UNAVAILABLE",
         "stop_loss_at": None,
-        "sampled_quote_count": 0,
         "target_status": "UNAVAILABLE",
         "target_reason": "T1_T2_T3_NOT_PERSISTED_IN_ENTRY_SNAPSHOT",
+        "target_levels": {},
+        "target_times": {},
+        "targets_before_stop": [],
+        "targets_after_stop": [],
+        "sampled_quote_count": 0,
         "actual_trade": False,
         "execution_confirmed": False,
         "method": "HORIZON_BOUNDED_SAMPLED_OPTION_QUOTES",
@@ -359,7 +365,7 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
     try:
         action = str(action or "").strip().upper()
         entry = float(entry_price)
-        stop = float((snapshot or {}).get("sl"))
+        stop = float(snapshot.get("sl", risk.get("sl")))
     except (TypeError, ValueError):
         result["reason"] = "ENTRY_OR_STOP_LEVEL_MISSING_OR_INVALID"
         return result
@@ -373,14 +379,37 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
             result["reason"] = "BUY_STOP_LEVEL_NOT_BELOW_ENTRY"
             return result
         stop_hit = lambda price: price <= stop
+        target_hit = lambda price, level: price >= level
+        target_order_valid = lambda levels: entry < levels["T1"] < levels["T2"] < levels["T3"]
     elif action in ("SELL CE", "SELL PE"):
         if stop <= entry:
             result["reason"] = "SELL_STOP_LEVEL_NOT_ABOVE_ENTRY"
             return result
         stop_hit = lambda price: price >= stop
+        target_hit = lambda price, level: price <= level
+        target_order_valid = lambda levels: levels["T3"] < levels["T2"] < levels["T1"] < entry
     else:
         result["reason"] = "UNSUPPORTED_ACTION"
         return result
+
+    target_levels = {}
+    for name in ("T1", "T2", "T3"):
+        raw = snapshot.get(name.lower(), risk.get(name.lower()))
+        try:
+            value = float(raw)
+            if value > 0:
+                target_levels[name] = value
+        except (TypeError, ValueError):
+            continue
+
+    if len(target_levels) == 3 and target_order_valid(target_levels):
+        result["target_levels"] = target_levels
+        result["target_reason"] = None
+        result["target_status"] = "NOT_TOUCHED_IN_SAMPLED_QUOTES"
+    else:
+        target_levels = {}
+        result["target_status"] = "UNAVAILABLE"
+        result["target_reason"] = "TARGET_LEVELS_MISSING_OR_INVALID"
 
     samples = []
     for item in path_rows or []:
@@ -400,27 +429,67 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
         if not sample_complete:
             result["status"] = "SAMPLE_WINDOW_TRUNCATED"
             result["stop_loss_status"] = result["status"]
+            result["target_status"] = "SAMPLE_WINDOW_TRUNCATED" if target_levels else result["target_status"]
             result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
         else:
             result["reason"] = "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
         return result
 
-    hit = next((item for item in samples if stop_hit(item[1])), None)
-    if hit:
+    stop_sample = next((item for item in samples if stop_hit(item[1])), None)
+    target_samples = {}
+    for name in ("T1", "T2", "T3"):
+        if target_levels:
+            target_samples[name] = next(
+                (item for item in samples if target_hit(item[1], target_levels[name])),
+                None,
+            )
+
+    stop_at = stop_sample[0] if stop_sample else None
+    result["stop_loss_status"] = (
+        "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES" if stop_sample
+        else "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+    )
+    if stop_sample:
+        result["stop_loss_at"] = stop_at.isoformat() + "Z"
+        result["stop_loss_sampled_price"] = stop_sample[1]
+
+    touched = [name for name in ("T1", "T2", "T3") if target_samples.get(name)]
+    result["targets_touched"] = touched
+    result["target_times"] = {
+        name: sample[0].isoformat() + "Z" if sample else None
+        for name, sample in target_samples.items()
+    }
+    if target_levels:
+        result["targets_before_stop"] = [
+            name for name in touched
+            if stop_at is None or target_samples[name][0] < stop_at
+        ]
+        result["targets_after_stop"] = [
+            name for name in touched
+            if stop_at is not None and target_samples[name][0] > stop_at
+        ]
+        if touched:
+            result["target_status"] = "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+        elif not sample_complete:
+            result["target_status"] = "SAMPLE_WINDOW_TRUNCATED"
+
+    t1_sample = target_samples.get("T1")
+    if stop_sample and t1_sample and stop_sample[0] == t1_sample[0]:
+        result["status"] = "AMBIGUOUS_STOP_TARGET_SAME_TIMESTAMP"
+        result["first_barrier"] = "AMBIGUOUS_SAME_TIMESTAMP"
+    elif stop_sample and (not t1_sample or stop_sample[0] < t1_sample[0]):
         result["status"] = "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
-        result["stop_loss_status"] = result["status"]
         result["first_barrier"] = "STOP_LOSS"
-        result["stop_loss_at"] = hit[0].isoformat() + "Z"
-        result["stop_loss_sampled_price"] = hit[1]
+    elif t1_sample and (not stop_sample or t1_sample[0] < stop_sample[0]):
+        result["status"] = "TARGET_T1_CROSSED_IN_SAMPLED_QUOTES"
+        result["first_barrier"] = "T1"
+    elif not sample_complete and not stop_sample and not touched:
+        result["status"] = "SAMPLE_WINDOW_TRUNCATED"
+        result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
     else:
-        if not sample_complete:
-            result["status"] = "SAMPLE_WINDOW_TRUNCATED"
-            result["stop_loss_status"] = result["status"]
-            result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
-        else:
-            result["status"] = "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
-            result["stop_loss_status"] = result["status"]
-            result["reason"] = "STOP_NOT_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
+        result["status"] = "NO_BARRIER_TOUCHED_IN_SAMPLED_QUOTES"
+        result["first_barrier"] = "NONE"
+        result["reason"] = "NO_TARGET_OR_STOP_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
 
     return result
 
