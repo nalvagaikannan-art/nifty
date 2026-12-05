@@ -5,7 +5,7 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 ## Release candidate
 - Consolidated integration PR: #27
 - Candidate branch: `qa/cas2-expiry-aware-market-session-20261205`
-- Current candidate HEAD: `84b20d2211eeceaad59b9b45047790f5b97d779d`
+- Current candidate HEAD: `76072ca35bb36b0d3cf3b01b8ac705bd6bc0de23`
 - Current production host: OCI Mumbai Ubuntu 24.04 ARM
 - Production repository: `/home/ubuntu/nifty`
 - Production service: `nifty`, port 8000
@@ -54,3 +54,11 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Angel One option-chain lot size is derived from the selected expiry's instrument-master rows; it is exposed only when all selected CE/PE rows agree on one positive `lotsize`, otherwise zero. This avoids a hardcoded/guessed lot size.
 - Expiry selection normalizes date formats, filters expired contracts, selects the nearest valid expiry by default, and falls back to nearest valid expiry if a requested expiry is unavailable. That fallback is logged; the UI must make the actually selected expiry visible to avoid a silent mismatch.
 - No live-provider verification has been performed for the four indices in this audit. NIFTY, BANKNIFTY, FINNIFTY, and especially SENSEX BFO remain mandatory live validation gates. Do not treat code mapping or fixtures as provider validation.
+
+
+## SQLite startup schema rehearsal and latest CI (2026-12-05)
+- Candidate HEAD: `76072ca35bb36b0d3cf3b01b8ac705bd6bc0de23`.
+- Added `test_real_sqlite_schema_initialization_preserves_existing_rows_and_is_idempotent` using a disposable temporary SQLite file and the real application SQLAlchemy metadata/startup initializer.
+- The test verifies an existing `daily_signal_ledger` row remains present, existing table columns remain unchanged, the four newly introduced tables are created, `PRAGMA quick_check` returns `ok`, and a second initialization remains idempotent.
+- GitHub Actions push run #427 (`47526040229`) and PR run #428 (`47526044072`) both completed successfully for this exact HEAD; both full Python test-suite steps and workflow jobs passed.
+- **Scope limitation:** this is a synthetic disposable SQLite-file rehearsal. The actual 3.35-GB production database backup has not been opened or tested by this candidate. Mandatory blocker #1 remains open until an offline rehearsal is completed against a verified copy of the actual production backup. No production database or service was accessed or changed.
