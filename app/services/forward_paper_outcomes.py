@@ -294,7 +294,7 @@ def _session_valid(event_ts, horizon_minutes, ledger_row):
     if local_event.time() < dt_time(9, 15) or event_ts >= close_utc:
         return False, target_ts, close_utc, "event_outside_derivatives_session"
     if target_ts > close_utc:
-        return False, target_ts, close_utc, "target_outside_same_derivatives_session"
+        return False, target_ts, close_utc, "target_outside_same_nse_session"
     return True, target_ts, close_utc, None
 
 
