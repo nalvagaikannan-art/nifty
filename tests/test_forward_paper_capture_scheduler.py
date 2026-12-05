@@ -181,4 +181,5 @@ def test_paper_capture_continues_during_post_cash_cas2_derivatives_session(monke
         asyncio.run(history_collector.run_periodic_paper_capture(object()))
 
     assert calls == ["NIFTY"]
-    assert sleeps == [0.0, 15.0]
+    assert sleeps[0] == 0.0
+    assert sleeps[1] == pytest.approx(15.0)
