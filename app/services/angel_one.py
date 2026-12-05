@@ -412,9 +412,11 @@ class AngelOneSession:
             self._obj = SmartConnect(api_key=settings.angel_api_key)
             totp = self._get_totp()
 
-            # generateSession() is blocking; keep it off the event loop.
-            data = await asyncio.to_thread(
-                self._obj.generateSession,
+            # Authentication calls share the same broker-wide limiter as
+            # market-data calls; login must not bypass SmartAPI account quotas.
+            await self._throttle(call_name="generateSession")
+            data = await self._run_sdk_call(
+                "generateSession",
                 settings.angel_client_id,
                 settings.angel_password,
                 totp,
@@ -429,7 +431,8 @@ class AngelOneSession:
         tokens = data.get("data", {})
         self._auth_token = tokens.get("jwtToken") or tokens.get("accessToken")
         self._refresh_token = tokens.get("refreshToken")
-        self._feed_token = await asyncio.to_thread(self._obj.getfeedToken)
+        await self._throttle(call_name="getfeedToken")
+        self._feed_token = await self._run_sdk_call("getfeedToken")
         self._logged_in = True
         self._login_ts = time.time()
 
@@ -457,9 +460,10 @@ class AngelOneSession:
             if not self._logged_in or not self._obj:
                 return {"status": "not_logged_in"}
             try:
-                # FIX (event-loop block): run in a thread, same as login.
-                resp = await asyncio.to_thread(
-                    self._obj.terminateSession, settings.angel_client_id
+                # Logout also consumes the account-wide SmartAPI quota.
+                await self._throttle(call_name="terminateSession")
+                resp = await self._run_sdk_call(
+                    "terminateSession", settings.angel_client_id
                 )
                 logger.info("Angel One logout successful")
             except Exception as e:
