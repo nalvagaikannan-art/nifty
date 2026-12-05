@@ -59,7 +59,7 @@ async def generate_daily_closing_report(now=None):
 
     # session_study observes the option-exit window through 15:50 IST
     # (15:40 +/- 10 minutes). Do not label it complete before that boundary.
-    if now.time() < time(15, 50):
+    if now.time() <= time(15, 50):
         return {
             "status": "option_exit_window_pending",
             "report_date_ist": report_date.isoformat(),
