@@ -797,7 +797,7 @@ def test_sampled_same_timestamp_target_and_stop_is_ambiguous():
         "BUY CE",
         100.0,
         {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
-        [(event + timedelta(minutes=1), 110.0)],
+        [(event + timedelta(minutes=1), 111.0), (event + timedelta(minutes=1), 79.0)],
     )
 
     assert result["first_barrier"] == "AMBIGUOUS_SAME_TIMESTAMP"
