@@ -11,6 +11,7 @@ on:
   pull_request:
     branches:
       - nifty-pro-qa
+      - unified-app-worktree
   workflow_dispatch:
 
 permissions:
