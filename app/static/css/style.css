@@ -529,3 +529,60 @@ body:has(#lt-root) {
     .live-chart-status { width: 100%; order: 3; }
     #liveChart { min-height: 300px; }
 }
+
+
+/* ── Product shell refinement: accessible, responsive navigation ── */
+:root {
+  --surface-elevated: rgba(18, 26, 46, .96);
+  --focus-ring: 0 0 0 3px rgba(64, 196, 255, .34);
+}
+.skip-link {
+  position: fixed; left: 12px; top: 8px; z-index: 1000;
+  transform: translateY(-160%); padding: 10px 14px; border-radius: 9px;
+  background: #fff; color: #111827; font-weight: 700; text-decoration: none;
+  box-shadow: 0 4px 18px rgba(0,0,0,.2);
+}
+.skip-link:focus { transform: translateY(0); }
+.glass-nav {
+  min-width: 0; gap: 1rem; padding-inline: clamp(12px, 2vw, 28px);
+}
+.nav-brand { flex: 0 0 auto; letter-spacing: -.02em; }
+.nav-links {
+  flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: thin; scrollbar-color: rgba(139,152,179,.45) transparent;
+  overscroll-behavior-x: contain; scroll-behavior: smooth;
+}
+.nav-links li { flex: 0 0 auto; }
+.nav-links a {
+  min-height: 40px; padding-inline: .72rem; font-size: .82rem;
+  border: 1px solid transparent; transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+.nav-links a:hover { border-color: var(--border); }
+.nav-links a.active {
+  color: var(--text); background: rgba(64,196,255,.11);
+  border-color: rgba(64,196,255,.24);
+}
+a:focus-visible, button:focus-visible, select:focus-visible,
+input:focus-visible, textarea:focus-visible {
+  outline: none; box-shadow: var(--focus-ring);
+}
+button, select, input, textarea { font: inherit; }
+button { touch-action: manipulation; }
+main { width: min(100% - 0px, 1560px); }
+.card { box-shadow: 0 8px 28px rgba(0,0,0,.22); }
+.card:hover { transform: translateY(-1px); }
+@media (max-width: 980px) {
+  .glass-nav { align-items: flex-start; flex-direction: column; height: auto; gap: .45rem; padding-block: .65rem; }
+  .nav-links { width: 100%; justify-content: flex-start; gap: .2rem; padding-bottom: 3px; }
+  .nav-links a { min-height: 42px; }
+}
+@media (max-width: 600px) {
+  .glass-nav { padding-inline: .75rem; }
+  .nav-brand { font-size: 1rem; }
+  .nav-links { justify-content: flex-start; }
+  .nav-links a { font-size: .78rem; padding-inline: .65rem; }
+  main { padding: .85rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
