@@ -323,3 +323,26 @@ async def call_tracker(
         timeout_detail="Call Tracker is taking too long; try a shorter date range.",
         error_detail="Call Tracker could not be loaded",
     )
+
+
+# OPPORTUNITY_LEDGER_ENDPOINT
+@router.get("/opportunities")
+async def opportunity_history(
+    days: int = Query(15, ge=1, le=90),
+    exchange: str = Query(None, max_length=16),
+    segment: str = Query(None, max_length=24),
+    symbol: str = Query(None, max_length=80),
+    risk_status: str = Query(None, max_length=32),
+    limit: int = Query(200, ge=1, le=500),
+):
+    """Read-only analysis opportunities, including entry-risk-denied candidates."""
+    from app.services.opportunity_ledger import list_opportunities
+
+    try:
+        return await list_opportunities(
+            days=days, exchange=exchange, segment=segment,
+            symbol=symbol, risk_status=risk_status, limit=limit,
+        )
+    except Exception:
+        logger.exception("Opportunity history query failed")
+        raise HTTPException(500, detail="Opportunity history is unavailable")
