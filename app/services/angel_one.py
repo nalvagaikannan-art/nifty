@@ -204,9 +204,13 @@ class AngelOneSession:
         # see _MIN_CALL_INTERVAL comment above for why this exists.
         self._rate_lock = asyncio.Lock()
         # Serialize complete SmartAPI SDK transactions, not just request starts.
-        # _throttle() spaces reservations; this lock prevents slow SDK calls
-        # from overlapping across LTP, futures, option-chain, candles and positions.
-        self._broker_io_lock = asyncio.Lock()
+        # Keep priority ordering until the SDK actually starts: a background
+        # task that already reserved a _throttle() slot must not block a later
+        # foreground request while both wait for the broker I/O gate.
+        self._broker_io_condition = asyncio.Condition()
+        self._broker_io_waiters: dict[int, tuple[int, str]] = {}
+        self._broker_io_seq: int = 0
+        self._broker_io_active: bool = False
         self._last_call_ts: float = 0.0
         # Timestamp the actual SDK invocation, not only its queued reservation.
         self._last_sdk_call_start_ts: float = 0.0
@@ -334,37 +338,68 @@ class AngelOneSession:
                 )
 
     async def _run_sdk_call(self, method_name, *args, **kwargs):
-        """Run one blocking SmartAPI request without overlapping another SDK call.
+        """Run one blocking SmartAPI request through a priority-aware I/O gate.
 
-        Callers reserve their priority/rate slot with _throttle() first. Holding
-        this lock for the full blocking request closes the gap left by start-only
-        throttling, which otherwise allows slow calls from different endpoints
-        to overlap and trigger broker-wide rate limits. Resolve the bound method
-        only after acquiring the lock so a concurrent session recovery is honored.
+        Priority is enforced until the SDK invocation begins, not merely while
+        reserving a _throttle() slot. The gate also serializes complete SDK
+        transactions and rechecks actual-start spacing plus shared cooldown.
         """
-        async with self._broker_io_lock:
-            # _throttle() reserves priority slots before this lock is acquired.
-            # A slow preceding SDK call can therefore make reserved slots bunch
-            # up at lock release. Enforce the minimum interval again against the
-            # real invocation start while holding the broker-wide I/O lock.
-            while True:
-                interval_wait = max(
-                    0.0,
-                    _MIN_CALL_INTERVAL
-                    - (time.monotonic() - self._last_sdk_call_start_ts),
-                )
-                cooldown_wait = max(
-                    0.0,
-                    self._rate_limit_cooldown_until - time.time(),
-                )
-                wait = max(interval_wait, cooldown_wait)
-                if wait <= 0:
-                    break
-                await asyncio.sleep(wait)
+        priority = get_angel_call_priority()
+        rank = {
+            ANGEL_PRIORITY_HIGH: 0,
+            ANGEL_PRIORITY_NORMAL: 1,
+            ANGEL_PRIORITY_BACKGROUND: 2,
+        }.get(priority)
+        if rank is None:
+            raise ValueError(f"Unknown Angel One broker-call priority: {priority}")
 
+        async with self._broker_io_condition:
+            self._broker_io_seq += 1
+            seq = self._broker_io_seq
+            self._broker_io_waiters[seq] = (rank, priority)
+            try:
+                while True:
+                    best_seq = min(
+                        self._broker_io_waiters,
+                        key=lambda item: (
+                            self._broker_io_waiters[item][0],
+                            item,
+                        ),
+                    )
+                    interval_wait = max(
+                        0.0,
+                        _MIN_CALL_INTERVAL
+                        - (time.monotonic() - self._last_sdk_call_start_ts),
+                    )
+                    cooldown_wait = max(
+                        0.0,
+                        self._rate_limit_cooldown_until - time.time(),
+                    )
+                    wait = max(interval_wait, cooldown_wait)
+                    if best_seq == seq and not self._broker_io_active and wait <= 0:
+                        self._broker_io_waiters.pop(seq, None)
+                        self._broker_io_active = True
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            self._broker_io_condition.wait(),
+                            timeout=max(wait, 0.05),
+                        )
+                    except asyncio.TimeoutError:
+                        pass
+            except BaseException:
+                self._broker_io_waiters.pop(seq, None)
+                self._broker_io_condition.notify_all()
+                raise
+
+        try:
             method = getattr(self._obj, method_name)
             self._last_sdk_call_start_ts = time.monotonic()
             return await asyncio.to_thread(method, *args, **kwargs)
+        finally:
+            async with self._broker_io_condition:
+                self._broker_io_active = False
+                self._broker_io_condition.notify_all()
 
     @property
     def is_configured(self) -> bool:
