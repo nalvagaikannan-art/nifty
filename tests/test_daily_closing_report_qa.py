@@ -92,11 +92,10 @@ async def test_report_creates_observational_payload(monkeypatch):
     assert len(fake_session.added) == 1
 
     saved = fake_session.added[0]
-    assert saved.symbol == "ALL"
-    assert saved.analysis_type == report.REPORT_TYPE
-    assert saved.result["report_date_ist"] == "2026-12-04"
-    assert len(saved.result["symbols"]) == 4
-    assert saved.result["data_basis"]["execution"] == (
+    assert saved.report_date_ist == "2026-12-04"
+    assert saved.payload["report_date_ist"] == "2026-12-04"
+    assert len(saved.payload["symbols"]) == 4
+    assert saved.payload["data_basis"]["execution"] == (
         "read_only_observation; no broker orders"
     )
 
@@ -149,7 +148,28 @@ async def test_report_preserves_partial_symbol_failures(monkeypatch):
     )
 
     assert result["status"] == "created"
-    payload = fake_session.added[0].result
+    payload = fake_session.added[0].payload
     assert payload["symbols"]["NIFTY"]["status"] == "partial"
     assert "session_study_error" in payload["symbols"]["NIFTY"]
     assert payload["symbols"]["BANKNIFTY"]["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_report_waits_until_option_exit_window_is_complete(monkeypatch):
+    called = False
+
+    async def has_data(_date):
+        nonlocal called
+        called = True
+        return 10
+
+    monkeypatch.setattr(report, "_has_session_data", has_data)
+
+    result = await report.generate_daily_closing_report(
+        datetime(2026, 12, 4, 15, 49, tzinfo=IST)
+    )
+
+    assert result["status"] == "option_exit_window_pending"
+    assert result["required_after_ist"] == "15:50"
+    assert called is False
+
