@@ -437,7 +437,7 @@ async def compute_session_study(
             item["spot_outcome"] = _outcome_label(grade)
         else:
             today_ist = datetime.now(IST).date()
-            if event_ts.date() == today_ist and datetime.now(IST).time() < EXIT_1540:
+            if event_ts.date() == today_ist and datetime.now(IST).time() < CLOSE_END:
                 item["spot_outcome"] = "pending"
 
         key = (
