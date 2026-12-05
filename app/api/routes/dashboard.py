@@ -9,7 +9,7 @@ from app.services.ai_engine import AIEngine
 from app.utils.helpers import is_market_hours_ist
 from app.schemas import DashboardStatusResponse, DashboardSummaryResponse
 from app.database import AsyncSessionLocal
-from app.models import AnalysisResult
+from app.models import DailyClosingReport
 
 router = APIRouter()
 
@@ -79,10 +79,8 @@ async def dashboard_daily_closing_report():
     async with AsyncSessionLocal() as session:
         row = (
             await session.execute(
-                select(AnalysisResult)
-                .where(AnalysisResult.symbol == "ALL")
-                .where(AnalysisResult.analysis_type == "daily_closing_report")
-                .order_by(AnalysisResult.id.desc())
+                select(DailyClosingReport)
+                .order_by(DailyClosingReport.report_date_ist.desc())
                 .limit(1)
             )
         ).scalars().first()
@@ -92,6 +90,6 @@ async def dashboard_daily_closing_report():
 
     return {
         "available": True,
-        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
-        "report": row.result if isinstance(row.result, dict) else {},
+        "timestamp": row.created_at.isoformat() if row.created_at else None,
+        "report": row.payload if isinstance(row.payload, dict) else {},
     }
