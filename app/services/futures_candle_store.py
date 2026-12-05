@@ -147,6 +147,7 @@ async def collect_futures_candles_once(symbol, now=None):
 
     fetched_at = datetime.now(timezone.utc).replace(tzinfo=None)
     inserted = 0
+    updated = 0
     async with AsyncSessionLocal() as session:
         for candle in candles:
             timestamp = _parse_candle_timestamp(candle.get("timestamp") or candle.get("date"))
@@ -187,6 +188,7 @@ async def collect_futures_candles_once(symbol, now=None):
                 existing.close = close
                 existing.volume = volume
                 existing.fetched_at = fetched_at
+                updated += 1
                 continue
             session.add(FuturesCandle(
                 underlying=symbol,
@@ -205,7 +207,7 @@ async def collect_futures_candles_once(symbol, now=None):
                 fetched_at=fetched_at,
             ))
             inserted += 1
-        if inserted:
+        if inserted or updated:
             await session.commit()
     return {
         "status": "ok",
@@ -214,6 +216,7 @@ async def collect_futures_candles_once(symbol, now=None):
         "expiry": contract.get("expiry"),
         "received_bars": len(candles),
         "inserted_bars": inserted,
+        "updated_bars": updated,
     }
 
 
