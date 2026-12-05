@@ -23,6 +23,7 @@ from app.services.call_tracker import (
     _utc_naive,
 )
 from app.utils.expiry import canonical_expiry, expiry_matches
+from app.utils.market_session import cash_session_close_ist
 
 
 OUTCOME_HORIZONS_MINUTES = (5, 10, 15, 30, 60)
@@ -281,16 +282,28 @@ def _execution_metrics(action, entry_bid, entry_ask, target_bid, target_ask, lot
     return adjusted_pct, pnl_per_lot
 
 
-def _session_valid(event_ts, horizon_minutes):
-    close_utc = _session_close_utc(event_ts)
+def _session_valid(event_ts, horizon_minutes, ledger_row):
+    close_utc = _session_close_utc(
+        event_ts,
+        symbol=getattr(ledger_row, "symbol", None),
+        expiry=getattr(ledger_row, "expiry", None),
+    )
     local_event = event_ts.replace(tzinfo=timezone.utc).astimezone(IST)
     target_ts = event_ts + timedelta(minutes=horizon_minutes)
 
-    if local_event.time() < dt_time(9, 15) or local_event.time() >= dt_time(15, 30):
-        return False, target_ts, close_utc, "event_outside_nse_session"
+    if local_event.time() < dt_time(9, 15) or event_ts >= close_utc:
+        return False, target_ts, close_utc, "event_outside_derivatives_session"
     if target_ts > close_utc:
-        return False, target_ts, close_utc, "target_outside_same_nse_session"
+        return False, target_ts, close_utc, "target_outside_same_derivatives_session"
     return True, target_ts, close_utc, None
+
+
+def _cash_close_utc(event_ts):
+    local_event = event_ts.replace(tzinfo=timezone.utc).astimezone(IST)
+    local_close = datetime.combine(
+        local_event.date(), cash_session_close_ist(), tzinfo=IST
+    )
+    return local_close.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _nearest_before_or_after(items, target_ts, event_ts, timestamp_getter):
@@ -455,7 +468,7 @@ async def _grade_matured_horizon(
 
     spot_tolerance = timedelta(minutes=SPOT_TOLERANCE_MINUTES)
     spot_start = max(target_ts - spot_tolerance, event_ts)
-    spot_end = min(target_ts + spot_tolerance, close_utc)
+    spot_end = min(target_ts + spot_tolerance, close_utc, _cash_close_utc(event_ts))
 
     spot_stmt = (
         select(MarketData)
@@ -502,6 +515,8 @@ async def _grade_matured_horizon(
         outcome.spot_directional_return_pct = None
         if _positive(entry_spot) is None:
             spot_status = "entry_spot_unavailable"
+        elif target_ts > _cash_close_utc(event_ts):
+            spot_status = "cash_session_closed_before_horizon"
 
     if source and expiry and strike is not None and option_type in ("CE", "PE"):
         option_tolerance = timedelta(minutes=OPTION_TOLERANCE_MINUTES)
@@ -751,7 +766,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
     """Create pending horizon rows, then grade them once their quote window closes.
 
     A horizon is finalized only after its target tolerance window has elapsed.
-    Same-session constraints cap that window at 15:30 IST. Finalized outcomes
+    Same-session constraints cap option observations at the contract close; spot data remains capped at 15:30 IST. Finalized outcomes
     are immutable on later runs, making repeated scheduler calls idempotent.
     """
     now_utc = _utc_naive(now) if now is not None else None
@@ -844,7 +859,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
                     continue
 
                 valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon
+                    event_ts, horizon, ledger_row
                 )
 
                 if was_created:
