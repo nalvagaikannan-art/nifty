@@ -14,6 +14,7 @@ from app.services.market_analyzer import MarketAnalyzer
 from app.services.ai_engine import AIEngine
 from app.services.strategy_engine import generate_option_strategy, generate_price_levels
 from app.services.strategy_history import record_daily_signal_ledger
+from app.services.opportunity_ledger import record_opportunity
 from app.services.strategy_history import (
     record_signal, get_history, load_signal_state, save_signal_state,
     record_signal_persistent, get_history_persistent,
@@ -1373,6 +1374,11 @@ async def strike_recommendation(
     iv_info = final_action["iv_info"]
     whipsaw_result = final_action["whipsaw_result"]
 
+    # Preserve the scored candidate before the independent entry gate can
+    # convert the display/action to WAIT. This is analysis-only evidence.
+    opportunity_candidate = str(best or "WAIT").upper().strip()
+    opportunity_score = best_score
+
     signal_strength = dec.get("signal_strength", dec.get("confidence", 0))
     market_bias = dec.get("market_bias", "Sideways")
 
@@ -1593,6 +1599,50 @@ async def strike_recommendation(
     v3_gate["entry_risk_authority"] = _entry_risk_authority
     v3_gate["risk_allowed"] = _risk_approved
     v3_gate["fresh_entry_allowed"] = fresh_entry_allowed
+
+    # Capture every scored directional option opportunity independently of
+    # whether current entry-risk authority approves a paper entry.
+    if opportunity_candidate in ("BUY CE", "BUY PE", "SELL CE", "SELL PE"):
+        _opportunity_side = "CALL" if opportunity_candidate.endswith("CE") else "PUT"
+        _opportunity_spot = market_data.get("spot") or {}
+        await record_opportunity(
+            timestamp=market_data.get("timestamp"),
+            exchange="BSE" if symbol.upper() == "SENSEX" else "NSE",
+            segment="INDEX_OPTIONS",
+            symbol=symbol,
+            instrument_type="INDEX_OPTION",
+            direction=_opportunity_side,
+            opportunity_action=opportunity_candidate,
+            quality_score=opportunity_score,
+            confidence=signal_strength,
+            reference_price=spot,
+            expiry=expiry,
+            lifecycle=lifecycle_state,
+            risk_status="APPROVED" if fresh_entry_allowed else "DENIED",
+            risk_reason=None if fresh_entry_allowed else (
+                v3_gate.get("reason") or _entry_risk_result.get("assessment_error")
+                or "Entry-risk authority did not approve a fresh paper entry"
+            ),
+            data_source=_opportunity_spot.get("data_source")
+                or market_data.get("technical_data_source"),
+            data_quality={
+                "market_open": _opportunity_spot.get("market_open") is True,
+                "spot_stale": bool(_opportunity_spot.get("stale", False)),
+                "spot_timestamp": _opportunity_spot.get("timestamp"),
+                "technical_data_source": market_data.get("technical_data_source"),
+            },
+            evidence={
+                "candidate_scores": candidates,
+                "confluence": confluence,
+                "regime": regime,
+                "v3_gate": v3_gate,
+                "market_snapshot_timestamp": market_data.get("timestamp"),
+            },
+            invalidation={
+                "entry_risk_reason": v3_gate.get("reason"),
+                "hard_gated": bool(dec.get("hard_gated", False)),
+            },
+        )
 
     if (
         lifecycle_state in ("CONFIRMED_CALL", "CONFIRMED_PUT")
