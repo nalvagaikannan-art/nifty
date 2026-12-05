@@ -9,6 +9,10 @@ from app.services import daily_closing_report as report
 IST = ZoneInfo("Asia/Kolkata")
 
 
+async def _symbol_has_data(_date, _symbol):
+    return 1
+
+
 @pytest.mark.asyncio
 async def test_report_skips_when_no_session_data(monkeypatch):
     async def no_data(_date):
@@ -32,7 +36,7 @@ async def test_report_skips_existing_report(monkeypatch):
         return True
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
-    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
+    monkeypatch.setattr(report, "_has_symbol_session_data", _symbol_has_data)
     monkeypatch.setattr(report, "_existing_report", exists)
 
     result = await report.generate_daily_closing_report(
