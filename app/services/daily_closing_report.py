@@ -85,6 +85,76 @@ async def _existing_report(report_date):
     )
 
 
+MIN_BEST_CALL_SAMPLES = 5
+
+
+def _historical_best_call(symbols, min_samples=MIN_BEST_CALL_SAMPLES):
+    """Rank only matured, risk-approved option outcomes after estimated costs.
+
+    This is a historical paper-performance leaderboard, not a live signal.
+    """
+    candidates = []
+    for symbol in SYMBOLS:
+        item = symbols.get(symbol) or {}
+        if item.get("status") != "ok":
+            continue
+        coverage = item.get("data_coverage") or {}
+        if int(coverage.get("market_data_rows") or 0) <= 0:
+            continue
+        performance = item.get("ledger_performance") or {}
+        fresh = performance.get("fresh_entry_performance") or {}
+        outcomes = fresh.get("contract_episode_results") or []
+        grouped = {}
+        for outcome in outcomes:
+            if outcome.get("status") != "graded":
+                continue
+            action = str(outcome.get("action") or "").upper().strip()
+            if action not in {"BUY CE", "BUY PE"}:
+                continue
+            grade = outcome.get("premium_net_grade")
+            if grade not in {"correct", "wrong"}:
+                continue
+            try:
+                net_return = float(outcome.get("premium_net_return_pct"))
+            except (TypeError, ValueError):
+                continue
+            bucket = grouped.setdefault(action, {"correct": 0, "wrong": 0, "returns": []})
+            bucket[grade] += 1
+            bucket["returns"].append(net_return)
+
+        for action, values in grouped.items():
+            sample = values["correct"] + values["wrong"]
+            if sample < min_samples:
+                continue
+            candidates.append({
+                "symbol": symbol,
+                "action": action,
+                "sample_count": sample,
+                "correct": values["correct"],
+                "wrong": values["wrong"],
+                "net_accuracy_pct": round(values["correct"] / sample * 100, 1),
+                "average_net_return_pct": round(sum(values["returns"]) / sample, 4),
+                "basis": "matured_v2_risk_approved_option_paper_outcomes_after_estimated_round_trip_cost",
+            })
+
+    candidates.sort(
+        key=lambda row: (
+            row["net_accuracy_pct"],
+            row["average_net_return_pct"],
+            row["sample_count"],
+        ),
+        reverse=True,
+    )
+    return {
+        "status": "available" if candidates else "insufficient_data",
+        "is_live_signal": False,
+        "minimum_samples_per_symbol_action": min_samples,
+        "ranking_basis": "net_accuracy_then_average_net_return_then_sample_count",
+        "candidates": candidates,
+        "best": candidates[0] if candidates else None,
+    }
+
+
 async def generate_daily_closing_report(now=None):
     now = now or datetime.now(IST)
     if now.tzinfo is None:
@@ -177,8 +247,10 @@ async def generate_daily_closing_report(now=None):
             )
             symbols[symbol] = item
 
+        historical_best_call = _historical_best_call(symbols)
         payload = {
             "report_type": REPORT_TYPE,
+            "historical_best_call": historical_best_call,
             "report_date_ist": report_date.isoformat(),
             "generated_at_ist": now.isoformat(),
             "timezone": "Asia/Kolkata",
