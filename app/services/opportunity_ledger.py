@@ -126,3 +126,62 @@ async def record_opportunity(**payload):
     except Exception:
         logger.exception("Opportunity ledger write failed for %s", event_key)
         return None
+
+
+async def list_opportunities(*, days=15, exchange=None, segment=None, symbol=None,
+                             risk_status=None, limit=200):
+    """Read-only, newest-first opportunity history; separate from paper outcomes."""
+    from datetime import timedelta
+    from sqlalchemy import and_
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=int(days))
+    filters = [OpportunityLedger.timestamp >= cutoff]
+    for column, value in (
+        (OpportunityLedger.exchange, exchange),
+        (OpportunityLedger.segment, segment),
+        (OpportunityLedger.symbol, symbol),
+        (OpportunityLedger.risk_status, risk_status),
+    ):
+        if value:
+            filters.append(column == str(value).strip().upper())
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(OpportunityLedger)
+            .where(*filters)
+            .order_by(OpportunityLedger.timestamp.desc(), OpportunityLedger.id.desc())
+            .limit(max(1, min(int(limit), 500)))
+        )
+        rows = result.scalars().all()
+        return {
+            "days": int(days),
+            "count": len(rows),
+            "opportunities": [
+                {
+                    "id": row.id,
+                    "timestamp": row.timestamp.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "exchange": row.exchange,
+                    "segment": row.segment,
+                    "symbol": row.symbol,
+                    "instrument_type": row.instrument_type,
+                    "instrument_token": row.instrument_token,
+                    "tradingsymbol": row.tradingsymbol,
+                    "direction": row.direction,
+                    "action": row.opportunity_action,
+                    "quality_score": row.quality_score,
+                    "confidence": row.confidence,
+                    "reference_price": row.reference_price,
+                    "expiry": row.expiry,
+                    "strike": row.strike,
+                    "option_type": row.option_type,
+                    "lifecycle": row.lifecycle,
+                    "risk_status": row.risk_status,
+                    "risk_reason": row.risk_reason,
+                    "data_source": row.data_source,
+                    "data_quality": row.data_quality or {},
+                    "evidence": row.evidence or {},
+                    "invalidation": row.invalidation or {},
+                }
+                for row in rows
+            ],
+            "note": "Analysis opportunities only. These rows are not orders, fills, paper trades, or evidence of execution.",
+        }
+    
