@@ -88,3 +88,31 @@ def test_dashboard_derivatives_status_uses_mixed_expiry_chain_window():
     # is separately stopped at 15:30 by derivative_session_close_ist().
     assert _is_derivatives_chain_open_ist(expiry_day_chain) is True
     assert _is_derivatives_chain_open_ist(holiday) is False
+
+
+def test_dashboard_status_response_exposes_cash_and_derivatives_separately(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.api.routes import dashboard as dashboard_routes
+    from app.schemas import DashboardStatusResponse
+
+    monkeypatch.setattr(
+        dashboard_routes, "is_market_hours_ist", lambda: False
+    )
+    monkeypatch.setattr(
+        dashboard_routes, "_is_derivatives_chain_open_ist", lambda: True
+    )
+
+    payload = asyncio.run(
+        dashboard_routes.dashboard_status(
+            angel=SimpleNamespace(is_configured=True),
+            ai=SimpleNamespace(order=["gemini"]),
+        )
+    )
+    response = DashboardStatusResponse.model_validate(payload)
+
+    assert response.market_open is False
+    assert response.derivatives_chain_open is True
+    assert response.ai_provider_configured is True
+    assert response.angel_one_connected is True
