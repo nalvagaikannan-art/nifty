@@ -137,12 +137,20 @@ def _auth_response(status_code):
     return Response(status_code=status_code)
 
 
+async def _auth_response_200(request):
+    return _auth_response(200)
+
+
+async def _auth_response_204(request):
+    return _auth_response(204)
+
+
 @pytest.mark.asyncio
 async def test_auth_health_probe_is_public(monkeypatch):
     monkeypatch.setattr(app_auth.settings, "app_auth_username", "user")
     monkeypatch.setattr(app_auth.settings, "app_auth_password", "secret")
     middleware = app_auth.AppAuthMiddleware(app=lambda scope, receive, send: None)
-    response = await middleware.dispatch(_auth_request(path="/healthz"), lambda request: _auth_response(200))
+    response = await middleware.dispatch(_auth_request(path="/healthz"), _auth_response_200)
     assert response.status_code == 200
 
 
@@ -169,7 +177,7 @@ async def test_auth_requires_basic_credentials_and_accepts_valid_pair(monkeypatc
     token = base64.b64encode(b"user:secret").decode("ascii")
     valid = await middleware.dispatch(
         _auth_request(authorization=f"Basic {token}"),
-        lambda request: _auth_response(204),
+        _auth_response_204,
     )
     assert valid.status_code == 204
 
