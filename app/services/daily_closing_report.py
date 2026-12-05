@@ -118,6 +118,20 @@ async def generate_daily_closing_report(now=None):
                 item["ledger_performance"] = await compute_ledger_performance(
                     symbol, days=15, horizon_minutes=60
                 )
+
+            try:
+                from app.services.futures_candle_store import get_daily_futures_vwap_estimate
+                item["futures_closing_vwap_estimate"] = await get_daily_futures_vwap_estimate(
+                    symbol, report_date
+                )
+            except Exception as exc:
+                logger.exception("Daily report futures VWAP estimate failed for %s", symbol)
+                item["futures_closing_vwap_estimate"] = {
+                    "status": "unavailable",
+                    "reason": "futures_candle_estimate_query_failed",
+                    "vwap_estimate": None,
+                    "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
+                }
             except Exception as exc:
                 logger.exception("Daily report ledger performance failed for %s", symbol)
                 item["ledger_performance_error"] = str(exc)
@@ -157,6 +171,7 @@ async def generate_daily_closing_report(now=None):
                 "ledger_performance_days": 15,
                 "ledger_horizon_minutes": 60,
                 "execution": "read_only_observation; no broker orders",
+                "futures_closing_vwap": "broker 1-minute OHLCV candle-derived estimate only; never exchange trade-by-trade VWAP",
             },
         }
 
