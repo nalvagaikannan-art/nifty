@@ -163,7 +163,7 @@ async def collect_futures_candles_once(symbol, now=None):
             if min(open_price, high, low, close) <= 0 or high < max(open_price, low, close) or low > min(open_price, high, close) or volume < 0:
                 continue
             identity = (
-                select(FuturesCandle.id)
+                select(FuturesCandle)
                 .where(
                     FuturesCandle.exchange == str(contract["exchange"]),
                     FuturesCandle.instrument_token == str(contract["token"]),
@@ -172,7 +172,21 @@ async def collect_futures_candles_once(symbol, now=None):
                 )
                 .limit(1)
             )
-            if await session.scalar(identity):
+            existing = await session.scalar(identity)
+            if existing is not None:
+                # The newest minute can be returned while still forming.
+                # Refresh overlapping bars so the persisted record converges
+                # to the broker's completed OHLCV rather than freezing its
+                # first partial observation.
+                existing.underlying = symbol
+                existing.tradingsymbol = str(contract["tradingsymbol"])
+                existing.expiry = str(contract["expiry"])
+                existing.open_price = open_price
+                existing.high = high
+                existing.low = low
+                existing.close = close
+                existing.volume = volume
+                existing.fetched_at = fetched_at
                 continue
             session.add(FuturesCandle(
                 underlying=symbol,
