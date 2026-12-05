@@ -55,12 +55,20 @@ def _event_key(payload, timestamp):
 
 async def record_opportunity(**payload):
     """Insert one opportunity observation idempotently; never creates a trade."""
-    required = ("exchange", "segment", "symbol", "direction", "opportunity_action")
+    required = ("exchange", "segment", "symbol", "instrument_type", "direction", "opportunity_action")
     if any(not str(payload.get(key) or "").strip() for key in required):
         return None
 
     timestamp = _utc_naive(payload.get("timestamp"))
     event_key = _event_key(payload, timestamp)
+    try:
+        quality_score = float(payload.get("quality_score") or 0)
+    except (TypeError, ValueError, OverflowError):
+        quality_score = 0.0
+    try:
+        confidence = float(payload.get("confidence") or 0)
+    except (TypeError, ValueError, OverflowError):
+        confidence = 0.0
     values = {
         "event_key": event_key,
         "timestamp": timestamp,
@@ -72,8 +80,8 @@ async def record_opportunity(**payload):
         "tradingsymbol": payload.get("tradingsymbol"),
         "direction": str(payload["direction"]).upper().strip(),
         "opportunity_action": str(payload["opportunity_action"]).upper().strip(),
-        "quality_score": float(payload.get("quality_score") or 0),
-        "confidence": float(payload.get("confidence") or 0),
+        "quality_score": quality_score,
+        "confidence": confidence,
         "reference_price": payload.get("reference_price"),
         "expiry": payload.get("expiry"),
         "strike": payload.get("strike"),
