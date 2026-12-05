@@ -90,3 +90,32 @@ async def test_invalid_required_identity_is_not_persisted(opportunity_session):
         direction="LONG", opportunity_action="BUY CE",
     )
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_opportunity_history_includes_denied_and_filters_exchange(opportunity_session):
+    await opportunity_ledger.record_opportunity(
+        event_key="nse:denied:history-test",
+        exchange="NSE", segment="FNO", symbol="RELIANCE",
+        instrument_type="FUTSTK", direction="LONG",
+        opportunity_action="BUY FUTURES", risk_status="DENIED",
+        quality_score=82, confidence=74,
+    )
+    await opportunity_ledger.record_opportunity(
+        event_key="mcx:approved:history-test",
+        exchange="MCX", segment="COMMODITY_FUTURES", symbol="CRUDEOIL",
+        instrument_type="FUTCOM", direction="LONG",
+        opportunity_action="BUY FUTURES", risk_status="APPROVED",
+        quality_score=70,
+    )
+
+    all_rows = await opportunity_ledger.list_opportunities(days=90, limit=20)
+    assert all_rows["count"] == 2
+    assert {row["risk_status"] for row in all_rows["opportunities"]} == {"DENIED", "APPROVED"}
+
+    mcx_rows = await opportunity_ledger.list_opportunities(
+        days=90, exchange="MCX", risk_status="APPROVED", limit=20
+    )
+    assert mcx_rows["count"] == 1
+    assert mcx_rows["opportunities"][0]["symbol"] == "CRUDEOIL"
+    assert "not orders" in mcx_rows["note"]
