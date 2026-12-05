@@ -14,6 +14,7 @@ from app.models import (
     OptionQuoteHistory,
 )
 from app.services import forward_paper_outcomes as outcomes
+from sqlalchemy.dialects import postgresql
 
 
 @pytest.fixture
@@ -156,6 +157,19 @@ def _quote(symbol, timestamp, ltp, option_type="CE", source="angel_one_websocket
         if source == "angel_one_websocket" else None,
         ws_exchange_timestamp_ms=None,
     )
+
+
+def test_scheduler_batch_query_locks_ledger_rows_on_postgresql():
+    cutoff = datetime(2026, 12, 1, 0, 0)
+    now = datetime(2026, 12, 5, 10, 0)
+
+    statement = outcomes._locked_ledger_batch_stmt(cutoff, now, 2500)
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert "FOR UPDATE" in compiled
+    assert "LIMIT 2000" in compiled
+    assert "daily_signal_ledger.timestamp DESC" in compiled
+    assert "daily_signal_ledger.id DESC" in compiled
 
 
 def test_existing_outcomes_are_grouped_once_by_ledger_id():
