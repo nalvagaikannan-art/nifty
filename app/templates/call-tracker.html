@@ -55,6 +55,20 @@
     <div class="card glass"><h3>Quote data unavailable</h3><div class="price" id="ct-noquote">0</div><div class="sub">Source-matched quotes</div></div>
   </div>
 
+  <div class="card glass" style="margin-bottom:1rem">
+    <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center">
+      <h3>Opportunity feed — analysis candidates (all supported segments)</h3>
+      <span id="opportunity-count" class="sub">Loading...</span>
+    </div>
+    <p class="sub">இந்தப் பட்டியலில் entry-risk அனுமதி மறுக்கப்பட்ட candidate-களும் இருக்கும். Quality score என்பது ranking மட்டுமே; win probability அல்ல. இவை orders அல்லது paper trades அல்ல.</p>
+    <div style="overflow-x:auto">
+      <table style="width:100%;min-width:900px;border-collapse:collapse">
+        <thead><tr><th>Time (IST)</th><th>Exchange / Segment</th><th>Symbol / Instrument</th><th>Direction / Action</th><th>Quality</th><th>Reference</th><th>Entry risk</th><th>Reason / data</th></tr></thead>
+        <tbody id="opportunity-rows"><tr><td colspan="8">Loading opportunities...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
   <div class="card glass">
     <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center">
       <h3>Call records &amp; observed outcome path</h3>
@@ -254,10 +268,49 @@
     });
   }
 
+  function loadOpportunities(days){
+    $.getJSON('/api/accuracy/opportunities?days=' + encodeURIComponent(days) + '&limit=200')
+      .done(function(data){
+        const rows = Array.isArray(data.opportunities) ? data.opportunities.slice() : [];
+        rows.sort((a,b) => Number(b.quality_score || 0) - Number(a.quality_score || 0));
+        $('#opportunity-count').text((data.count || 0) + ' candidates · ranked by technical quality');
+        const $body = $('#opportunity-rows').empty();
+        if (!rows.length){
+          $('<tr>').append($('<td colspan="8">').text('இந்தக் காலப்பகுதியில் opportunity பதிவுகள் இல்லை.')).appendTo($body);
+          return;
+        }
+        rows.forEach(function(item){
+          const reason = item.risk_reason || item.data_source || 'No entry-risk reason recorded';
+          const cells = [
+            fmtTime(item.timestamp),
+            item.exchange + ' / ' + item.segment,
+            item.symbol + ' / ' + item.instrument_type,
+            item.direction + ' / ' + item.action,
+            Number(item.quality_score || 0).toFixed(1) + ' / 100',
+            fmtMoney(item.reference_price),
+            item.risk_status,
+            reason
+          ];
+          const $tr = $('<tr>');
+          cells.forEach(value => $('<td>').text(value == null ? '?' : String(value)).appendTo($tr));
+          $tr.appendTo($body);
+        });
+      })
+      .fail(function(xhr){
+        $('#opportunity-count').text('Unavailable');
+        $('#opportunity-rows').empty().append(
+          $('<tr>').append($('<td colspan="8">').text(
+            'Opportunity feed unavailable: ' + (xhr.responseJSON?.detail || ('HTTP ' + xhr.status))
+          ))
+        );
+      });
+  }
+
   function loadTracker(){
     const generation = ++requestGeneration;
     const symbol = $symbol.val();
     const days = $days.val();
+    loadOpportunities(days);
     const filterKey = symbol + '|' + days;
     $('#ct-status').removeClass('error').text('Refreshing saved call history...');
 
