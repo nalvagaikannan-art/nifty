@@ -460,6 +460,7 @@ async def compute_session_study(
             "session_close_window": "15:20-15:30 IST",
             "option_exit_window": "15:40 IST ± 10 minutes",
         },
+        "daily_profiles": daily_profiles,
         "market_days": market_days,
         "opening_profile": _opening_profile(daily_profiles),
         "closing_window": {

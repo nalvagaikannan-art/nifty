@@ -1,5 +1,6 @@
 import asyncio
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from app.services.market_analyzer import MarketAnalyzer
 from app.services.history_service import save_market_snapshot
 from app.api.deps import get_analyzer, get_angel_session, get_ai_engine
@@ -7,6 +8,8 @@ from app.services.angel_one import AngelOneSession
 from app.services.ai_engine import AIEngine
 from app.utils.helpers import is_market_hours_ist
 from app.schemas import DashboardStatusResponse, DashboardSummaryResponse
+from app.database import AsyncSessionLocal
+from app.models import AnalysisResult
 
 router = APIRouter()
 
@@ -68,3 +71,27 @@ async def dashboard_summary(analyzer: MarketAnalyzer = Depends(get_analyzer)):
 
     pairs = await asyncio.gather(*(_one(s) for s in symbols))
     return dict(pairs)
+
+
+@router.get("/daily-closing-report")
+async def dashboard_daily_closing_report():
+    """Return the latest persisted daily closing report; read-only."""
+    async with AsyncSessionLocal() as session:
+        row = (
+            await session.execute(
+                select(AnalysisResult)
+                .where(AnalysisResult.symbol == "ALL")
+                .where(AnalysisResult.analysis_type == "daily_closing_report")
+                .order_by(AnalysisResult.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    if row is None:
+        return {"available": False, "report": None}
+
+    return {
+        "available": True,
+        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
+        "report": row.result if isinstance(row.result, dict) else {},
+    }

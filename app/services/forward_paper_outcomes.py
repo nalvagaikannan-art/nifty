@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from app.database import AsyncSessionLocal
 from app.models import (
     DailySignalLedger,
-    ForwardPaperOutcome,
+    ForwardPaperOutcome, ShadowPaperOutcome,
     MarketData,
     OptionQuoteHistory,
 )
@@ -67,6 +67,66 @@ def _snapshot(row):
 def _capture(row):
     value = _snapshot(row).get("forward_paper_capture")
     return value if isinstance(value, dict) else {}
+
+
+
+
+def _shadow_eligible(row):
+    """Allow confirmed directional observations into the isolated shadow ledger."""
+    allowed = {
+        "BUY CE": "CONFIRMED_CALL",
+        "BUY PE": "CONFIRMED_PUT",
+    }
+    action = str(getattr(row, "action", "") or "").strip().upper()
+    lifecycle = str(getattr(row, "lifecycle", "") or "").strip().upper()
+    if action not in allowed or lifecycle != allowed[action]:
+        return False
+
+    snapshot = getattr(row, "entry_snapshot", None)
+    if not isinstance(snapshot, dict):
+        return False
+    capture = _capture(row)
+    decision = snapshot.get("strategy_decision")
+    contract = capture.get("contract")
+    quote = capture.get("quote")
+
+    if not isinstance(decision, dict):
+        return False
+    if not isinstance(contract, dict) or not isinstance(quote, dict):
+        return False
+    if decision.get("metadata_version") != 2:
+        return False
+    if str(decision.get("lifecycle") or "").strip().upper() != lifecycle:
+        return False
+    if str(decision.get("signal_action") or "").strip().upper() != action:
+        return False
+    if capture.get("schema_version") != 2 or capture.get("actual_trade") is not False:
+        return False
+
+    option_type = "CE" if action.endswith("CE") else "PE"
+    row_type = str(getattr(row, "option_type", "") or "").strip().upper()
+    contract_type = str(contract.get("option_type") or "").strip().upper()
+    if row_type != option_type or contract_type != option_type:
+        return False
+
+    symbol = str(getattr(row, "symbol", "") or "").strip().upper()
+    if symbol not in {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}:
+        return False
+    if not canonical_expiry(getattr(row, "expiry", "") or ""):
+        return False
+    if _positive(getattr(row, "strike", None)) is None:
+        return False
+    if _positive(contract.get("strike")) is None:
+        return False
+    if _positive(_entry_price(row, snapshot, capture)) is None:
+        return False
+    if _positive(_entry_spot(row, snapshot, capture)) is None:
+        return False
+    if not _entry_source(snapshot, capture):
+        return False
+    if _event_timestamp(row) is None:
+        return False
+    return True
 
 
 def _eligible(row):
@@ -264,7 +324,97 @@ def _reset_measurements(outcome, snapshot, capture, row):
     outcome.spot_entry_price = _entry_spot(row, snapshot, capture)
 
 
-async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_ts, close_utc, now_utc):
+def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_complete=True):
+    """Grade only observed sampled SL crossings; never infer an actual fill."""
+    result = {
+        "status": "UNAVAILABLE",
+        "first_barrier": None,
+        "stop_loss_status": "UNAVAILABLE",
+        "stop_loss_at": None,
+        "sampled_quote_count": 0,
+        "target_status": "UNAVAILABLE",
+        "target_reason": "T1_T2_T3_NOT_PERSISTED_IN_ENTRY_SNAPSHOT",
+        "actual_trade": False,
+        "execution_confirmed": False,
+        "method": "HORIZON_BOUNDED_SAMPLED_OPTION_QUOTES",
+        "limitation": (
+            "Sampled quotes cannot establish intrabar touches, executable fills, "
+            "or actual stop execution."
+        ),
+    }
+
+    try:
+        action = str(action or "").strip().upper()
+        entry = float(entry_price)
+        stop = float((snapshot or {}).get("sl"))
+    except (TypeError, ValueError):
+        result["reason"] = "ENTRY_OR_STOP_LEVEL_MISSING_OR_INVALID"
+        return result
+
+    if entry <= 0 or stop <= 0:
+        result["reason"] = "ENTRY_OR_STOP_LEVEL_MISSING_OR_INVALID"
+        return result
+
+    if action in ("BUY CE", "BUY PE"):
+        if stop >= entry:
+            result["reason"] = "BUY_STOP_LEVEL_NOT_BELOW_ENTRY"
+            return result
+        stop_hit = lambda price: price <= stop
+    elif action in ("SELL CE", "SELL PE"):
+        if stop <= entry:
+            result["reason"] = "SELL_STOP_LEVEL_NOT_ABOVE_ENTRY"
+            return result
+        stop_hit = lambda price: price >= stop
+    else:
+        result["reason"] = "UNSUPPORTED_ACTION"
+        return result
+
+    samples = []
+    for item in path_rows or []:
+        try:
+            stamp = _utc_naive(item[0])
+            price = float(item[1])
+            if stamp is not None and price > 0:
+                samples.append((stamp, price))
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+
+    samples.sort(key=lambda item: item[0])
+    result["sampled_quote_count"] = len(samples)
+    result["stop_loss_level"] = stop
+
+    if not samples:
+        if not sample_complete:
+            result["status"] = "SAMPLE_WINDOW_TRUNCATED"
+            result["stop_loss_status"] = result["status"]
+            result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
+        else:
+            result["reason"] = "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
+        return result
+
+    hit = next((item for item in samples if stop_hit(item[1])), None)
+    if hit:
+        result["status"] = "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+        result["stop_loss_status"] = result["status"]
+        result["first_barrier"] = "STOP_LOSS"
+        result["stop_loss_at"] = hit[0].isoformat() + "Z"
+        result["stop_loss_sampled_price"] = hit[1]
+    else:
+        if not sample_complete:
+            result["status"] = "SAMPLE_WINDOW_TRUNCATED"
+            result["stop_loss_status"] = result["status"]
+            result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
+        else:
+            result["status"] = "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+            result["stop_loss_status"] = result["status"]
+            result["reason"] = "STOP_NOT_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
+
+    return result
+
+async def _grade_matured_horizon(
+    session, ledger_row, outcome, event_ts, target_ts, close_utc,
+    now_utc, sample_end, entry_classification='FRESH_ENTRY_ALLOWED'
+):
     snapshot = _snapshot(ledger_row)
     capture = _capture(ledger_row)
     action = str(ledger_row.action or "").upper().strip()
@@ -299,6 +449,9 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
     mfe = None
     mae = None
     path_count = 0
+    mfe_path_rows = []
+    sampled_path_rows = []
+    sampled_path_truncated = False
 
     spot_tolerance = timedelta(minutes=SPOT_TOLERANCE_MINUTES)
     spot_start = max(target_ts - spot_tolerance, event_ts)
@@ -387,6 +540,33 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
             lambda item: item.recorded_at,
         )
 
+        # SL sampling is independent of target-quote selection and extends
+        # through the full scheduler observation window.
+        sampled_path_stmt = (
+            select(
+                OptionQuoteHistory.recorded_at,
+                OptionQuoteHistory.last_price,
+            )
+            .where(
+                OptionQuoteHistory.symbol == symbol,
+                expiry_matches(OptionQuoteHistory.expiry, expiry),
+                OptionQuoteHistory.strike == strike,
+                func.upper(OptionQuoteHistory.option_type) == option_type,
+                OptionQuoteHistory.quote_source == source,
+                OptionQuoteHistory.recorded_at > event_ts,
+                OptionQuoteHistory.recorded_at <= sample_end,
+            )
+            .order_by(OptionQuoteHistory.recorded_at.asc())
+            .limit(MAX_QUOTES_PER_CONTRACT + 1)
+        )
+        sampled_path_rows = (
+            await session.execute(sampled_path_stmt)
+        ).all()
+        sampled_path_truncated = (
+            len(sampled_path_rows) > MAX_QUOTES_PER_CONTRACT
+        )
+        sampled_path_rows = sampled_path_rows[:MAX_QUOTES_PER_CONTRACT]
+
         if option_quote is not None:
             target_ltp = _positive(option_quote.last_price)
             target_bid, target_ask = _valid_bid_ask(
@@ -445,9 +625,9 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
                     .order_by(OptionQuoteHistory.recorded_at.asc())
                     .limit(MAX_QUOTES_PER_CONTRACT)
                 )
-                path_rows = (await session.execute(path_stmt)).all()
+                mfe_path_rows = (await session.execute(path_stmt)).all()
                 path_returns = []
-                for stamp, ltp in path_rows:
+                for stamp, ltp in mfe_path_rows:
                     if _utc_naive(stamp) is None:
                         continue
                     _, adjusted = _adjusted_return(entry_price, ltp, action)
@@ -482,6 +662,14 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
         outcome.option_ws_exchange_timestamp = None
         outcome.option_ws_exchange_timestamp_ms = None
 
+    sampled_barrier_outcome = _sampled_stop_loss_outcome(
+        action=action,
+        entry_price=entry_price,
+        snapshot=snapshot,
+        path_rows=sampled_path_rows,
+        sample_complete=not sampled_path_truncated,
+    )
+
     outcome.premium_raw_return_pct = option_raw_return
     outcome.premium_action_adjusted_return_pct = option_adjusted_return
     outcome.execution_aware_return_pct = execution_return
@@ -511,9 +699,10 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
     outcome.status_reason = reason
     outcome.last_evaluated_at = now_utc
     outcome.details = {
+        "sampled_barrier_outcome": sampled_barrier_outcome,
         "schema_version": 1,
         "actual_trade": False,
-        "entry_classification": "FRESH_ENTRY_ALLOWED",
+        "entry_classification": entry_classification,
         "spot_status": spot_status,
         "spot_source_policy": (
             "market_data_history; MarketData does not persist provider identity"
@@ -532,6 +721,11 @@ async def _grade_matured_horizon(session, ledger_row, outcome, event_ts, target_
             "through the selected horizon quote; sampled values are not executions"
         ),
         "option_path_quote_count": path_count,
+        "sampled_sl_quote_count": sampled_barrier_outcome.get(
+            "sampled_quote_count", 0
+        ),
+        "sampled_sl_window_end": sample_end.isoformat(),
+        "sampled_sl_window_complete": not sampled_path_truncated,
         "execution_aware_policy": (
             "BUY: ask entry/bid exit; SELL: bid entry/ask exit. "
             "Requires valid saved bid/ask on both ends."
@@ -710,6 +904,180 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
                     target_ts,
                     close_utc,
                     now_utc,
+                    sample_end=sample_end,
+                )
+                stats["matured_rows"] += 1
+                if not was_created:
+                    stats["outcome_rows_updated"] += 1
+                changed = True
+
+        if changed:
+            await session.commit()
+
+    return stats
+
+
+async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROWS):
+    """Create pending horizon rows, then grade them once their quote window closes.
+
+    A horizon is finalized only after its target tolerance window has elapsed.
+    Same-session constraints cap that window at 15:30 IST. Finalized outcomes
+    are immutable on later runs, making repeated scheduler calls idempotent.
+    """
+    now_utc = _utc_naive(now) if now is not None else None
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    cutoff = now_utc - timedelta(days=60)
+    stmt = (
+        select(DailySignalLedger)
+        .where(
+            DailySignalLedger.timestamp >= cutoff,
+            DailySignalLedger.timestamp <= now_utc,
+        )
+        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
+        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
+    )
+
+    stats = {
+        "ledger_rows_seen": 0,
+        "eligible_entries": 0,
+        "outcome_rows_created": 0,
+        "outcome_rows_updated": 0,
+        "terminal_rows_skipped": 0,
+        "pending_rows": 0,
+        "matured_rows": 0,
+        "session_unavailable_rows": 0,
+        "legacy_pending_entries": 0,
+    }
+
+    async with AsyncSessionLocal() as session:
+        ledger_rows = (await session.execute(stmt)).scalars().all()
+        stats["ledger_rows_seen"] = len(ledger_rows)
+        ledger_ids = [row.id for row in ledger_rows if row.id is not None]
+
+        if not ledger_ids:
+            return stats
+
+        existing_rows = (
+            await session.execute(
+                select(ShadowPaperOutcome).where(
+                    ShadowPaperOutcome.ledger_id.in_(ledger_ids)
+                )
+            )
+        ).scalars().all()
+        existing_by_key = {
+            (item.ledger_id, item.horizon_minutes): item
+            for item in existing_rows
+        }
+
+        changed = False
+
+        # Oldest first helps a bounded batch make progress through the history.
+        # Existing pending outcomes are graded even when their source ledger
+        # row is legacy/unapproved; only approved V2 rows may create new ones.
+        for ledger_row in reversed(ledger_rows):
+            eligible = _shadow_eligible(ledger_row)
+            existing_for_entry = [
+                item for (ledger_id, _), item in existing_by_key.items()
+                if ledger_id == ledger_row.id
+            ]
+
+            if not eligible and not existing_for_entry:
+                continue
+
+            if eligible:
+                stats["eligible_entries"] += 1
+            elif any(
+                item.status not in _FINAL_STATUSES
+                for item in existing_for_entry
+            ):
+                stats["legacy_pending_entries"] += 1
+
+            event_ts = _event_timestamp(ledger_row)
+            if event_ts is None:
+                continue
+
+            for horizon in OUTCOME_HORIZONS_MINUTES:
+                key = (ledger_row.id, horizon)
+                outcome = existing_by_key.get(key)
+                was_created = outcome is None
+
+                # Never backfill missing horizons for V1, denied, or otherwise
+                # unapproved rows. An already-existing pending row is still
+                # allowed through to the grading path below.
+                if was_created and not eligible:
+                    continue
+
+                if outcome is not None and outcome.status in _FINAL_STATUSES:
+                    stats["terminal_rows_skipped"] += 1
+                    continue
+
+                valid, target_ts, close_utc, session_reason = _session_valid(
+                    event_ts, horizon
+                )
+
+                if was_created:
+                    outcome = ShadowPaperOutcome(
+                        ledger_id=ledger_row.id,
+                        symbol=str(ledger_row.symbol or "").upper(),
+                        horizon_minutes=horizon,
+                        event_timestamp=event_ts,
+                        target_timestamp=target_ts,
+                        status="pending",
+                        status_reason="Waiting for the horizon observation window",
+                        details={
+                            "schema_version": 1,
+                            "actual_trade": False,
+                            "entry_classification": "CONFIRMED_SHADOW",
+                            "state": "pending",
+                        },
+                    )
+                    session.add(outcome)
+                    existing_by_key[key] = outcome
+                    stats["outcome_rows_created"] += 1
+                    changed = True
+
+                if not valid:
+                    outcome.status = "session_unavailable"
+                    outcome.status_reason = session_reason
+                    outcome.last_evaluated_at = now_utc
+                    outcome.details = {
+                        "schema_version": 1,
+                        "actual_trade": False,
+                        "entry_classification": "CONFIRMED_SHADOW",
+                        "reason": session_reason,
+                        "horizon_minutes": horizon,
+                        "target_timestamp": target_ts.isoformat(),
+                        "session_close_timestamp": close_utc.isoformat(),
+                    }
+                    stats["session_unavailable_rows"] += 1
+                    if not was_created:
+                        stats["outcome_rows_updated"] += 1
+                    changed = True
+                    continue
+
+                sample_end = min(
+                    target_ts + timedelta(minutes=max(
+                        SPOT_TOLERANCE_MINUTES, OPTION_TOLERANCE_MINUTES
+                    )),
+                    close_utc,
+                )
+                if now_utc < sample_end:
+                    # Do not repeatedly update already-pending rows.
+                    stats["pending_rows"] += 1
+                    continue
+
+                final_status = await _grade_matured_horizon(
+                    session,
+                    ledger_row,
+                    outcome,
+                    event_ts,
+                    target_ts,
+                    close_utc,
+                    now_utc,
+                    sample_end=sample_end,
+                    entry_classification="CONFIRMED_SHADOW",
                 )
                 stats["matured_rows"] += 1
                 if not was_created:

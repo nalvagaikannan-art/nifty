@@ -502,41 +502,78 @@ PAPER_OUTCOME_GRADING_START_DELAY_SEC = 90.0
 
 
 async def run_periodic_forward_paper_outcomes() -> None:
-    """Persist one outcome per eligible ledger entry and configured horizon."""
+    """Run forward and shadow outcome graders independently."""
     logger.info(
-        "Forward paper-outcome scheduler started: interval=%.1fs",
+        "Forward/shadow paper-outcome scheduler started: interval=%.1fs",
         PAPER_OUTCOME_GRADING_INTERVAL_SEC,
     )
+
     await asyncio.sleep(PAPER_OUTCOME_GRADING_START_DELAY_SEC)
 
     while True:
         started = asyncio.get_running_loop().time()
+
+        # Forward processor: independent import and execution.
         try:
-            # Lazy import keeps startup imports and service dependency edges small.
             from app.services.forward_paper_outcomes import (
                 process_forward_paper_outcomes,
             )
-
-            stats = await process_forward_paper_outcomes()
-            logger.info(
-                "Forward paper-outcome cycle complete: "
-                "ledger_seen=%s eligible=%s created=%s updated=%s "
-                "pending=%s matured=%s session_unavailable=%s",
-                stats.get("ledger_rows_seen", 0),
-                stats.get("eligible_entries", 0),
-                stats.get("outcome_rows_created", 0),
-                stats.get("outcome_rows_updated", 0),
-                stats.get("pending_rows", 0),
-                stats.get("matured_rows", 0),
-                stats.get("session_unavailable_rows", 0),
-            )
-            elapsed = asyncio.get_running_loop().time() - started
-            await asyncio.sleep(
-                max(0.0, PAPER_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
-            )
         except asyncio.CancelledError:
-            logger.info("Forward paper-outcome scheduler stopped")
             raise
         except Exception:
-            logger.exception("Forward paper-outcome grading iteration failed")
-            await asyncio.sleep(PAPER_OUTCOME_GRADING_INTERVAL_SEC)
+            logger.exception("Forward paper-outcome processor import failed")
+        else:
+            try:
+                stats = await process_forward_paper_outcomes()
+                logger.info(
+                    "Forward paper-outcome cycle complete: "
+                    "ledger_seen=%s eligible=%s created=%s updated=%s "
+                    "pending=%s matured=%s session_unavailable=%s",
+                    stats.get("ledger_rows_seen", 0),
+                    stats.get("eligible_entries", 0),
+                    stats.get("outcome_rows_created", 0),
+                    stats.get("outcome_rows_updated", 0),
+                    stats.get("pending_rows", 0),
+                    stats.get("matured_rows", 0),
+                    stats.get("session_unavailable_rows", 0),
+                )
+            except asyncio.CancelledError:
+                logger.info("Forward paper-outcome scheduler stopped")
+                raise
+            except Exception:
+                logger.exception("Forward paper-outcome grading failed")
+
+        # Shadow processor: independent import and execution.
+        try:
+            from app.services.forward_paper_outcomes import (
+                process_shadow_paper_outcomes,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Shadow paper-outcome processor import failed")
+        else:
+            try:
+                shadow_stats = await process_shadow_paper_outcomes()
+                logger.info(
+                    "Shadow paper-outcome cycle complete: "
+                    "seen=%s eligible=%s created=%s updated=%s "
+                    "pending=%s matured=%s session_unavailable=%s",
+                    shadow_stats.get("ledger_rows_seen", 0),
+                    shadow_stats.get("eligible_entries", 0),
+                    shadow_stats.get("outcome_rows_created", 0),
+                    shadow_stats.get("outcome_rows_updated", 0),
+                    shadow_stats.get("pending_rows", 0),
+                    shadow_stats.get("matured_rows", 0),
+                    shadow_stats.get("session_unavailable_rows", 0),
+                )
+            except asyncio.CancelledError:
+                logger.info("Shadow paper-outcome scheduler stopped")
+                raise
+            except Exception:
+                logger.exception("Shadow paper-outcome grading failed")
+
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(
+            max(0.0, PAPER_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
+        )
