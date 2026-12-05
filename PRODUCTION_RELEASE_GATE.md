@@ -5,7 +5,7 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 ## Release candidate
 - Consolidated integration PR: #27
 - Candidate branch: `qa/cas2-expiry-aware-market-session-20261205`
-- Current candidate HEAD: `561f23428a2f89c35c44de6022aaa7c5b867b046`
+- Current candidate HEAD: `84b20d2211eeceaad59b9b45047790f5b97d779d`
 - Current production host: OCI Mumbai Ubuntu 24.04 ARM
 - Production repository: `/home/ubuntu/nifty`
 - Production service: `nifty`, port 8000
@@ -45,3 +45,12 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 7. If any release gate fails, restore the prior code and database/volume backup using the rehearsed rollback procedure.
 
 **No merge, deploy, restart, database schema initialization on production, or production write is authorized by this document.** Each requires explicit user approval.
+
+## Dashboard authentication and four-index code audit (2026-12-05)
+- Added automated middleware coverage in `tests/test_health_check_qa.py` for public `/healthz`, production fail-closed behavior when credentials are absent, missing Basic Auth challenge, valid credentials, and malformed/wrong credentials.
+- Latest test commit: `84b20d2211eeceaad59b9b45047790f5b97d779d`. GitHub Actions push run `47525592916` and PR run `47525596456` were both **in progress** at audit time; do not mark this commit green until both complete successfully.
+- Dashboard UI uses Tamil document language, viewport metadata, skip link, and responsive styles. The global navigation is intentionally hidden on the light dashboard root; the dashboard provides its own header. Browser/real-host rendering, protected-route navigation, and actual credential challenge remain unverified until an OCI smoke test is explicitly authorized.
+- Code-level index map: NIFTY/BANKNIFTY/FINNIFTY use NSE spot and NFO derivatives; SENSEX uses BSE spot and BFO derivatives. These are configured constants, not proof of live token availability.
+- Angel One option-chain lot size is derived from the selected expiry's instrument-master rows; it is exposed only when all selected CE/PE rows agree on one positive `lotsize`, otherwise zero. This avoids a hardcoded/guessed lot size.
+- Expiry selection normalizes date formats, filters expired contracts, selects the nearest valid expiry by default, and falls back to nearest valid expiry if a requested expiry is unavailable. That fallback is logged; the UI must make the actually selected expiry visible to avoid a silent mismatch.
+- No live-provider verification has been performed for the four indices in this audit. NIFTY, BANKNIFTY, FINNIFTY, and especially SENSEX BFO remain mandatory live validation gates. Do not treat code mapping or fixtures as provider validation.
