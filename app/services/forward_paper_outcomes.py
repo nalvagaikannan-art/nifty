@@ -754,6 +754,26 @@ async def _grade_matured_horizon(
     return outcome.status
 
 
+def _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit):
+    """Lock source ledger rows so concurrent graders cannot race inserts/updates.
+
+    PostgreSQL holds these row locks until the batch transaction commits. A
+    second scheduler invocation waits, then reads the first invocation's
+    committed outcome rows before deciding which horizons need creation.
+    SQLite ignores FOR UPDATE and retains its existing single-writer behavior.
+    """
+    return (
+        select(DailySignalLedger)
+        .where(
+            DailySignalLedger.timestamp >= cutoff,
+            DailySignalLedger.timestamp <= now_utc,
+        )
+        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
+        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
+        .with_for_update()
+    )
+
+
 def _group_existing_outcomes(existing_rows):
     """Index outcome rows by ledger ID in one pass."""
     grouped = defaultdict(list)
@@ -774,15 +794,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
 
     cutoff = now_utc - timedelta(days=60)
-    stmt = (
-        select(DailySignalLedger)
-        .where(
-            DailySignalLedger.timestamp >= cutoff,
-            DailySignalLedger.timestamp <= now_utc,
-        )
-        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
-        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
-    )
+    stmt = _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit)
 
     stats = {
         "ledger_rows_seen": 0,
@@ -944,15 +956,7 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
 
     cutoff = now_utc - timedelta(days=60)
-    stmt = (
-        select(DailySignalLedger)
-        .where(
-            DailySignalLedger.timestamp >= cutoff,
-            DailySignalLedger.timestamp <= now_utc,
-        )
-        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
-        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
-    )
+    stmt = _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit)
 
     stats = {
         "ledger_rows_seen": 0,
