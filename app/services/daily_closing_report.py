@@ -161,7 +161,9 @@ async def generate_daily_closing_report(now=None):
                 "stock_derivatives_expiry_day": "09:15-15:45 IST",
                 "derivatives_daily_closing_price_vwap": "15:15-15:45 IST",
                 "cash_cas_reference_price_vwap": "15:15-15:30 IST",
-                "index_expiry_settlement_underlying_vwap": "15:00-15:30 IST",
+                "futures_cas_reference_price_vwap": "15:15-15:30 IST; respective futures contract trades",
+                "index_expiry_settlement_underlying_vwap": "15:00-15:30 IST; underlying constituent securities",
+                "vwap_windows_are_distinct": True,
                 "cas_applies_to": "eligible equity cash securities; not index option contracts",
             },
             "option_exit_window_completed_before_generation": True,
@@ -171,7 +173,13 @@ async def generate_daily_closing_report(now=None):
                 "ledger_performance_days": 15,
                 "ledger_horizon_minutes": 60,
                 "execution": "read_only_observation; no broker orders",
-                "futures_closing_vwap": "broker 1-minute OHLCV candle-derived estimate only; never exchange trade-by-trade VWAP",
+                "futures_closing_vwap": (
+                    "broker 1-minute OHLCV candle-derived estimate only; "
+                    "15:15-15:45 from CAS 2.0; unavailable for expiring index "
+                    "contracts that cease trading at 15:30; never substitute "
+                    "the 15:15-15:30 futures reference-price window or the "
+                    "15:00-15:30 underlying-index settlement VWAP"
+                ),
             },
         }
 
