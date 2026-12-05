@@ -5,7 +5,7 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 ## Release candidate
 - Consolidated integration PR: #27
 - Candidate branch: `qa/cas2-expiry-aware-market-session-20261205`
-- Current candidate HEAD: `602018cbf956c061ed78205e2ba0d47f75876ed7`
+- Current candidate HEAD: `561f23428a2f89c35c44de6022aaa7c5b867b046`
 - Current production host: OCI Mumbai Ubuntu 24.04 ARM
 - Production repository: `/home/ubuntu/nifty`
 - Production service: `nifty`, port 8000
@@ -30,9 +30,9 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 1. **SQLite production-copy rehearsal:** take a consistent copy of the current DB, run the candidate startup schema initializer against the copy, confirm the four new tables and indexes are created, run `PRAGMA quick_check`, and compare all existing ledger/outcome/history row counts and key uniqueness before/after. Stop if any existing table/column differs unexpectedly.
 2. **Data-preservation backup:** at the approved maintenance window, quiesce writers, take a consistent SQLite backup, record SHA-256, run `PRAGMA quick_check`, and retain the existing OCI boot-volume backup. Do not overwrite or discard the original DB.
 3. **Four-symbol live-data validation:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX each require real-provider checks for exchange/token mapping, expiry, lot size, spot, option chain, quote freshness, and WebSocket timestamp. Fixtures alone are insufficient. Any symbol failure blocks release.
-4. **MCX/BSE scope validation:** MCX futures route coverage is analysis-only and must be smoke-tested with live provider data. MCX option quote probe is read-only, not a full options analysis engine. BSE individual F&O coverage must not be represented as validated unless a separate live test proves it.
-5. **Dashboard/auth smoke test:** verify login, protected routes, dashboard navigation, Tamil UI, call tracker, and mobile/responsive layout on the actual OCI host.
-6. **Paper-only safety:** verify `TRADING_MODE=paper`, `LIVE_TRADING_ENABLED=false`, `ALLOW_CRED_WRITE=0`; verify the live broker order path remains blocked. Do not place real orders.
+4. **MCX/BSE scope validation:** MCX futures routes are read-only analysis and opportunity logging; MCX OPTFUT is only a read-only quote probe, not a full options analysis engine. There is no BSE-specific analysis router in the audited app route registration, so BSE individual F&O analysis must be shown as unavailable/not validated (never as a working call engine). Validate actual MCX contracts and candles against live provider data before advertising MCX coverage.
+5. **Dashboard/auth smoke test:** the current auth layer is HTTP Basic Auth, not a custom login form. Verify browser credential challenge, valid/invalid credentials, protected routes, dashboard navigation, Tamil UI, Call Tracker, and responsive layout on the actual OCI host.
+6. **Paper-only safety:** verify `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false`; confirm `order_executor._is_live()` rejects live configuration and `_angel_place()` fails closed before any broker SDK call. The audited settings/code do not define an `ALLOW_CRED_WRITE` control, so do not rely on that variable. Do not place real orders.
 7. **Rollback rehearsal:** confirm the pre-deploy OCI boot-volume backup and SQLite backup are available, record service restart/rollback commands, and define rollback triggers. Roll back if any core symbol, auth, DB, or dashboard check fails.
 
 ## Deployment sequence — only after separate explicit approval
