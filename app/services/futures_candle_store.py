@@ -19,6 +19,7 @@ from app.services.angel_one import (
     set_angel_call_priority,
 )
 from app.utils.helpers import NSE_HOLIDAYS, now_ist
+from app.utils.market_session import derivative_session_close_ist
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -130,11 +131,26 @@ async def collect_futures_candles_once(symbol, now=None):
     start = now - timedelta(minutes=FETCH_LOOKBACK_MINUTES)
     priority = set_angel_call_priority(ANGEL_PRIORITY_BACKGROUND)
     try:
+        contract_info = await angel_session.get_futures_contract_info(symbol)
+        if not contract_info:
+            return {"status": "futures_contract_unavailable", "symbol": symbol}
+        contract_close = derivative_session_close_ist(
+            now.date(), symbol=symbol, expiry=contract_info.get("expiry")
+        )
+        if now.time() > contract_close:
+            return {
+                "status": "contract_session_closed",
+                "symbol": symbol,
+                "contract": contract_info.get("tradingsymbol"),
+                "expiry": contract_info.get("expiry"),
+                "close_ist": contract_close.isoformat(),
+            }
         result = await angel_session.get_futures_candle_snapshot(
             symbol,
             interval="ONE_MINUTE",
             from_date=start.strftime("%Y-%m-%d %H:%M"),
             to_date=now.strftime("%Y-%m-%d %H:%M"),
+            contract_info=contract_info,
         )
     finally:
         reset_angel_call_priority(priority)
