@@ -226,6 +226,10 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def _is_option_chain_market_hours_ist(now=None):
     """Mixed-expiry index chains can remain active to the derivatives close."""
+    # Preserve the existing cash-session authority (and test overrides) during
+    # 09:15-15:30; apply the extra calendar window only after cash CTS closes.
+    if now is None and is_market_hours_ist():
+        return True
     now = now.astimezone(IST) if now else datetime.now(IST)
     if now.weekday() >= 5 or now.date() in NSE_HOLIDAYS.get(now.year, set()):
         return False
