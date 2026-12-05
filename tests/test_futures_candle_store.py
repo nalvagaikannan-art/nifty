@@ -11,8 +11,8 @@ from app.services.futures_candle_store import (
 IST = ZoneInfo("Asia/Kolkata")
 
 
-def _bars(count=30, volume=100):
-    start = datetime(2026, 12, 7, 15, 15, tzinfo=IST)
+def _bars(count=30, volume=100, start_time=(15, 15)):
+    start = datetime(2026, 12, 7, start_time[0], start_time[1], tzinfo=IST)
     return [
         {
             "timestamp": start + timedelta(minutes=index),
@@ -102,3 +102,27 @@ def test_futures_candle_model_keeps_contract_identity_and_separate_table():
         if getattr(constraint, "name", None) == "uq_futures_candle_contract_interval_timestamp"
     ]
     assert len(unique_constraints) == 1
+
+
+
+def test_futures_vwap_estimate_supports_legacy_and_expiry_1500_to_1530_window():
+    bars = _bars(start_time=(15, 0))
+    # A post-close candle must not contaminate the 15:00-15:30 estimate.
+    bars.append({
+        "timestamp": datetime(2026, 12, 7, 15, 30, tzinfo=IST),
+        "high": 900.0,
+        "low": 900.0,
+        "close": 900.0,
+        "volume": 100000,
+    })
+
+    result = calculate_broker_candle_vwap_estimate(
+        bars,
+        date(2026, 12, 7),
+        window_start=datetime.strptime("15:00", "%H:%M").time(),
+        window_end=datetime.strptime("15:30", "%H:%M").time(),
+    )
+
+    assert result["status"] == "available_estimate"
+    assert result["observed_bars"] == 30
+    assert result["vwap_estimate"] == 100.0
