@@ -3138,7 +3138,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )
@@ -3246,7 +3249,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )
