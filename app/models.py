@@ -358,3 +358,12 @@ class ShadowPaperOutcome(Base):
             "target_timestamp", "status",
         ),
     )
+
+class DailyClosingReport(Base):
+    """One immutable observational closing report per IST market date."""
+    __tablename__ = "daily_closing_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_date_ist = Column(String(10), nullable=False, unique=True, index=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
