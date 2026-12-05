@@ -1764,7 +1764,7 @@ function ltRefreshFnoStockScan(forceRefresh){
   if(!root || root.dataset.loading === '1') return Promise.resolve();
   root.dataset.loading = '1';
   if(status) status.textContent = 'Scanning broker-verified NSE F&O cash quotes...';
-  return fetch('/api/market/fno-stock-scan', {cache:'no-store'})
+  return fetch('/api/market/fno-stock-scan'+(forceRefresh ? '?force_refresh=true' : ''), {cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(data){
       var rows = Array.isArray(data.rows) ? data.rows.filter(function(x){return x && x.available && Number.isFinite(Number(x.change_percent));}) : [];
