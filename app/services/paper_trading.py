@@ -318,6 +318,7 @@ async def get_paper_trade_stats(symbol: Optional[str] = None) -> Dict:
     Signal strength calibration data-க்கான foundation.
     """
     async with AsyncSessionLocal() as session:
+        q = select(PaperTrade).where(PaperTrade.status != STATUS_OPEN)
         # Keep the closed-trade and open-trade populations aligned when a
         # symbol filter is requested. Count open trades even when there are
         # no closed trades yet.
