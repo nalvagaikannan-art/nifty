@@ -326,9 +326,6 @@ async def get_daily_futures_vwap_estimate(symbol, session_date):
     # Never combine records across contract identities; use the contract with
     # the most observations in this requested window.
     identity, candles = max(by_contract.items(), key=lambda item: len(item[1]))
-    contract_close = derivative_session_close_ist(
-        session_date, symbol=symbol, expiry=identity[3]
-    )
     window = _daily_futures_vwap_window(session_date, symbol, identity[3])
     if window is None:
         return {
