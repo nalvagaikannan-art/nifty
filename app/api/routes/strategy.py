@@ -2315,6 +2315,8 @@ async def strike_recommendation(
                     best, lifecycle_state, lifecycle_active, fresh_entry_allowed
                 )
             ),
+        "fresh_entry_allowed": bool(fresh_entry_allowed),
+        "entry_risk_status": "APPROVED" if fresh_entry_allowed else "ANALYSIS_ONLY",
         "v2_trade_levels":   (v2_trade_levels) if fresh_entry_allowed else None,
         "v2_risk":           (v2_risk) if fresh_entry_allowed else None,
         "entry_risk_authority": _entry_risk_authority,
