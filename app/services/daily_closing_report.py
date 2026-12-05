@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.database import AsyncSessionLocal
-from app.models import DailyClosingReport, MarketData
+from app.models import AnalysisResult, DailyClosingReport, MarketData
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -47,7 +47,25 @@ async def _existing_report(report_date):
                 .limit(1)
             )
         ).scalar_one_or_none()
-    return row is not None
+        if row is not None:
+            return True
+
+        # Preserve idempotency for reports written by the earlier AnalysisResult format.
+        legacy_rows = (
+            await session.execute(
+                select(AnalysisResult.result)
+                .where(AnalysisResult.symbol == "ALL")
+                .where(AnalysisResult.analysis_type == REPORT_TYPE)
+                .order_by(AnalysisResult.id.desc())
+                .limit(30)
+            )
+        ).scalars().all()
+
+    return any(
+        isinstance(result, dict)
+        and result.get("report_date_ist") == report_date.isoformat()
+        for result in legacy_rows
+    )
 
 
 async def generate_daily_closing_report(now=None):
