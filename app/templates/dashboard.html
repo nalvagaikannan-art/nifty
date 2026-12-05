@@ -2398,9 +2398,11 @@ function ltRenderSignal(d){
   risk.textContent = rl;
   risk.style.color = rl==='LOW'?'var(--lt-green)':rl==='HIGH'||rl==='EXTREME'?'var(--lt-red)':'var(--lt-yellow)';
 
+  // Opportunity display is analysis-only unless the separate entry gate approves it.
+  // Keep d.strikes untouched for paper-entry/order-form consumers.
   // Option box
   var tl = d.v2_trade_levels;
-  var strikes = d.strikes || [];
+  var strikes = Array.isArray(d.opportunity_strikes) ? d.opportunity_strikes : (d.strikes || []);
   var expectedOptionType = best.endsWith('CE') ? 'CE'
     : best.endsWith('PE') ? 'PE' : null;
   var firstStrike = expectedOptionType
