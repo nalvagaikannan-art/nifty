@@ -1,6 +1,7 @@
 ﻿import pytest
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from sqlalchemy.exc import IntegrityError
 
 from app.services import daily_closing_report as report
 
@@ -166,10 +167,63 @@ async def test_report_waits_until_option_exit_window_is_complete(monkeypatch):
     monkeypatch.setattr(report, "_has_session_data", has_data)
 
     result = await report.generate_daily_closing_report(
-        datetime(2026, 12, 4, 15, 49, tzinfo=IST)
+        datetime(2026, 12, 4, 15, 50, tzinfo=IST)
     )
 
     assert result["status"] == "option_exit_window_pending"
     assert result["required_after_ist"] == "15:50"
     assert called is False
+
+@pytest.mark.asyncio
+async def test_report_handles_concurrent_unique_date_insert(monkeypatch):
+    from app.services import ledger_performance, session_study
+
+    async def has_data(_date):
+        return 1
+
+    async def exists(_date):
+        return False
+
+    async def study(symbol, days):
+        return {"daily_profiles": []}
+
+    async def ledger(symbol, days, horizon_minutes):
+        return {"records": 1}
+
+    class FakeSession:
+        def __init__(self):
+            self.added = []
+            self.rolled_back = False
+
+        def add(self, item):
+            self.added.append(item)
+
+        async def commit(self):
+            raise IntegrityError("insert", {}, RuntimeError("unique violation"))
+
+        async def rollback(self):
+            self.rolled_back = True
+
+    fake_session = FakeSession()
+
+    class FakeSessionContext:
+        async def __aenter__(self):
+            return fake_session
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(report, "_has_session_data", has_data)
+    monkeypatch.setattr(report, "_existing_report", exists)
+    monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
+    monkeypatch.setattr(session_study, "compute_session_study", study)
+    monkeypatch.setattr(ledger_performance, "compute_ledger_performance", ledger)
+
+    result = await report.generate_daily_closing_report(
+        datetime(2026, 12, 4, 16, 0, tzinfo=IST)
+    )
+
+    assert result["status"] == "already_exists"
+    assert fake_session.rolled_back is True
+    assert len(fake_session.added) == 1
 
