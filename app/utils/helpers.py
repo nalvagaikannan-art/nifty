@@ -145,8 +145,9 @@ NSE_HOLIDAYS = {
         # Note: Oct 21, 2026 (Wed) is a special Muhurat Trading session on
         # Diwali Laxmi Pujan — NOT a full holiday, deliberately excluded.
     },
-    # 2027: not yet published by NSE as of this codebase's last update (Aug
-    # 2026) — add here once available. Until then, years with no entry fall
+    # 2027: not yet published by NSE as checked on 2026-12-05 — add here
+    # once the official exchange circular is available. Until then, years
+    # with no entry fall
     # back to a weekday+trading-hours-only check (see below), which will
     # incorrectly treat holidays in that year as open days. This is
     # preferable to guessing wrong dates.
