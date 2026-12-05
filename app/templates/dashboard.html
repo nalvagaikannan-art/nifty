@@ -2430,6 +2430,9 @@ function ltRenderSignal(d){
   // levels. Now SELL CE/PE renders the same levels box as BUY (entry/SL/
   // target field names are shared across buy and sell trade levels).
   var isTradeSignal = (best==='BUY CE'||best==='BUY PE'||best==='SELL CE'||best==='SELL PE');
+  if(isTradeSignal && d.fresh_entry_allowed !== true){
+    label.textContent += ' · ANALYSIS ONLY';
+  }
 
   if(isTradeSignal && (tl || firstStrike)){
     optBox.style.display = '';
