@@ -2449,7 +2449,7 @@ function ltRenderSignal(d){
     // Quick-track button: signal suggestion → position monitor
     var trackBtn = document.getElementById('lt-track-btn');
 
-    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1){
+    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1 && d.fresh_entry_allowed === true && d.opportunity_entry_status !== 'ANALYSIS_ONLY'){
 
       // Final backend strategy/action is the source of truth.
       // Lifecycle / preferred_side alone must not decide BUY vs SELL.
