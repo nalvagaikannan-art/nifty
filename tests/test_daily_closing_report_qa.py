@@ -43,7 +43,15 @@ async def test_report_skips_existing_report(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_report_creates_observational_payload(monkeypatch):
-    from app.services import ledger_performance, session_study
+    from app.services import ledger_performance, session_study, futures_candle_store
+
+    async def no_futures_estimate(symbol, session_date):
+        return {
+            "status": "unavailable",
+            "reason": "fixture_no_candles",
+            "vwap_estimate": None,
+            "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
+        }
 
     async def has_data(_date):
         return 10
@@ -83,6 +91,7 @@ async def test_report_creates_observational_payload(monkeypatch):
 
     monkeypatch.setattr(session_study, "compute_session_study", study)
     monkeypatch.setattr(ledger_performance, "compute_ledger_performance", ledger)
+    monkeypatch.setattr(futures_candle_store, "get_daily_futures_vwap_estimate", no_futures_estimate)
 
     result = await report.generate_daily_closing_report(
         datetime(2026, 12, 4, 16, 0, tzinfo=IST)
@@ -99,6 +108,7 @@ async def test_report_creates_observational_payload(monkeypatch):
     assert saved.payload["data_basis"]["execution"] == (
         "read_only_observation; no broker orders"
     )
+    assert saved.payload["symbols"]["NIFTY"]["futures_closing_vwap_estimate"]["status"] == "unavailable"
     sessions = saved.payload["market_sessions"]
     assert sessions["equity_cash_cts"] == "09:15-15:30 IST"
     assert sessions["equity_derivatives_normal_session"] == "09:15-15:45 IST"
@@ -109,7 +119,15 @@ async def test_report_creates_observational_payload(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_report_preserves_partial_symbol_failures(monkeypatch):
-    from app.services import ledger_performance, session_study
+    from app.services import ledger_performance, session_study, futures_candle_store
+
+    async def no_futures_estimate(symbol, session_date):
+        return {
+            "status": "unavailable",
+            "reason": "fixture_no_candles",
+            "vwap_estimate": None,
+            "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
+        }
 
     async def has_data(_date):
         return 1
@@ -149,6 +167,7 @@ async def test_report_preserves_partial_symbol_failures(monkeypatch):
     monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
     monkeypatch.setattr(session_study, "compute_session_study", study)
     monkeypatch.setattr(ledger_performance, "compute_ledger_performance", ledger)
+    monkeypatch.setattr(futures_candle_store, "get_daily_futures_vwap_estimate", no_futures_estimate)
 
     result = await report.generate_daily_closing_report(
         datetime(2026, 12, 4, 16, 0, tzinfo=IST)
