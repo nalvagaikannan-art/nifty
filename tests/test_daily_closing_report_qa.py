@@ -32,6 +32,7 @@ async def test_report_skips_existing_report(monkeypatch):
         return True
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
+    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
     monkeypatch.setattr(report, "_existing_report", exists)
 
     result = await report.generate_daily_closing_report(
@@ -255,3 +256,57 @@ async def test_report_handles_concurrent_unique_date_insert(monkeypatch):
     assert fake_session.rolled_back is True
     assert len(fake_session.added) == 1
 
+
+
+@pytest.mark.asyncio
+async def test_report_marks_missing_symbol_data_without_grading_it(monkeypatch):
+    from app.services import ledger_performance, session_study
+
+    async def has_data(_date):
+        return 1
+
+    async def symbol_data(_date, symbol):
+        return 0 if symbol == "SENSEX" else 1
+
+    async def exists(_date):
+        return False
+
+    async def study(symbol, days):
+        return {"daily_profiles": []}
+
+    async def ledger(symbol, days, horizon_minutes):
+        return {"actionable_episodes": 1}
+
+    class FakeSession:
+        def __init__(self):
+            self.added = []
+        def add(self, item):
+            self.added.append(item)
+        async def commit(self):
+            pass
+
+    fake_session = FakeSession()
+    class FakeSessionContext:
+        async def __aenter__(self):
+            return fake_session
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(report, "_has_session_data", has_data)
+    monkeypatch.setattr(report, "_has_symbol_session_data", symbol_data)
+    monkeypatch.setattr(report, "_existing_report", exists)
+    monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
+    monkeypatch.setattr(session_study, "compute_session_study", study)
+    monkeypatch.setattr(ledger_performance, "compute_ledger_performance", ledger)
+
+    result = await report.generate_daily_closing_report(
+        datetime(2026, 12, 4, 16, 0, tzinfo=IST)
+    )
+
+    assert result["status"] == "created"
+    symbols = fake_session.added[0].payload["symbols"]
+    assert symbols["NIFTY"]["status"] == "ok"
+    assert symbols["SENSEX"]["status"] == "no_session_data"
+    assert symbols["SENSEX"]["data_coverage"]["market_data_rows"] == 0
+    assert "ledger_performance" not in symbols["SENSEX"]
+    assert symbols["SENSEX"]["futures_closing_vwap_estimate"]["vwap_estimate"] is None
