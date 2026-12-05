@@ -61,8 +61,33 @@ def test_fno_stock_scan_uses_verified_cash_tokens_and_sorts_by_change():
     assert result["quoted_count"] == 2
     assert [row["symbol"] for row in result["rows"]] == ["RELIANCE", "TCS"]
     assert result["rows"][0]["change_percent"] == 12.0
+    assert result["rows"][0]["trade_volume"] == 123456
+    assert result["rows"][0]["high"] == 113.0
     assert result["rows"][0]["source"] == "angel_one_marketdata_full"
     assert session._obj.calls == [("FULL", ["1001", "1002"])]
+
+
+def test_fno_stock_scan_keeps_missing_optional_volume_unavailable():
+    session = _session()
+
+    def quote_without_volume(mode, exchangeTokens):
+        return {
+            "status": True,
+            "data": {"fetched": [{
+                "symbolToken": token,
+                "ltp": 112.0,
+                "close": 100.0,
+                "high": 113.0,
+                "low": 104.0,
+            } for token in exchangeTokens["NSE"]]},
+        }
+
+    session._obj.getMarketData = quote_without_volume
+    result = asyncio.run(session.get_fno_stock_market_scan())
+
+    assert result["rows"][0]["trade_volume"] is None
+    assert result["rows"][0]["total_buy_quantity"] is None
+    assert result["rows"][0]["total_sell_quantity"] is None
 
 
 def test_fno_stock_scan_cache_prevents_duplicate_broker_calls():
