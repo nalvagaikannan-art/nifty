@@ -48,3 +48,13 @@ async def test_sdk_call_waits_for_shared_rate_limit_cooldown(monkeypatch):
     await session._run_sdk_call("ping")
 
     assert starts[0] - before >= 0.05
+
+
+def test_new_rate_limit_event_never_shortens_existing_cooldown():
+    session = AngelOneSession()
+    existing_deadline = time.time() + 20.0
+    session._rate_limit_cooldown_until = existing_deadline
+
+    session._record_rate_limit("concurrent_retry")
+
+    assert session._rate_limit_cooldown_until >= existing_deadline
