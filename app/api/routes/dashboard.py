@@ -6,12 +6,28 @@ from app.services.history_service import save_market_snapshot
 from app.api.deps import get_analyzer, get_angel_session, get_ai_engine
 from app.services.angel_one import AngelOneSession
 from app.services.ai_engine import AIEngine
-from app.utils.helpers import is_market_hours_ist
+from app.utils.helpers import is_market_hours_ist, now_ist, NSE_HOLIDAYS
+from app.utils.market_session import derivative_chain_close_ist
 from app.schemas import DashboardStatusResponse, DashboardSummaryResponse
 from app.database import AsyncSessionLocal
 from app.models import AnalysisResult, DailyClosingReport
 
 router = APIRouter()
+
+
+def _is_derivatives_chain_open_ist(now=None):
+    """Whether the mixed-expiry index option-chain session is open."""
+    now = now or now_ist()
+    if now.tzinfo is not None:
+        now = now.astimezone(now_ist().tzinfo)
+    if now.weekday() >= 5 or now.date() in NSE_HOLIDAYS.get(now.year, set()):
+        return False
+    market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    close_time = derivative_chain_close_ist(now.date())
+    market_close = now.replace(
+        hour=close_time.hour, minute=close_time.minute, second=0, microsecond=0
+    )
+    return market_open <= now <= market_close
 
 
 @router.get("/status", response_model=DashboardStatusResponse)
@@ -36,6 +52,7 @@ async def dashboard_status(
         "ai_providers_available": ai.order,
         "angel_one_connected": angel_connected,
         "market_open": is_market_hours_ist(),
+        "derivatives_chain_open": _is_derivatives_chain_open_ist(),
     }
 
 
