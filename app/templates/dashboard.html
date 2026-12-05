@@ -1773,7 +1773,11 @@ function ltRefreshFnoStockScan(forceRefresh){
       function card(row, side){
         var pct = Number(row.change_percent);
         var sign = pct > 0 ? '+' : '';
-        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+'</div></div>';
+        var volume = Number(row.trade_volume);
+        var volumeText = row.trade_volume != null && Number.isFinite(volume) && volume > 0 ? ' · Traded vol '+volume.toLocaleString('en-IN',{maximumFractionDigits:0}) : '';
+        var high = Number(row.high), low = Number(row.low);
+        var rangeText = Number.isFinite(high) && high > 0 && Number.isFinite(low) && low > 0 ? ' · Day range ₹'+low.toLocaleString('en-IN',{maximumFractionDigits:2})+'–₹'+high.toLocaleString('en-IN',{maximumFractionDigits:2}) : '';
+        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+rangeText+volumeText+'</div></div>';
       }
       var html = '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);">TOP GAINERS</div>';
       html += gainers.length ? gainers.map(function(r){return card(r,'up');}).join('') : '<div class="lt-all-signals-note">No valid gainers quote</div>';
