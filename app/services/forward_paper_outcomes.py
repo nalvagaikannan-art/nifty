@@ -487,7 +487,7 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
         result["status"] = "SAMPLE_WINDOW_TRUNCATED"
         result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
     else:
-        result["status"] = "NO_BARRIER_TOUCHED_IN_SAMPLED_QUOTES"
+        result["status"] = "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
         result["first_barrier"] = "NONE"
         result["reason"] = "NO_TARGET_OR_STOP_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
 
