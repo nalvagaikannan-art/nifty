@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from app.models import FuturesCandle
 from app.services.futures_candle_store import (
     calculate_broker_candle_vwap_estimate,
     _parse_candle_timestamp,
@@ -88,3 +89,16 @@ def test_futures_candle_timestamp_normalizes_naive_angel_time_to_utc():
 
     assert parsed == datetime(2026, 12, 7, 9, 45)
     assert parsed.tzinfo is None
+
+
+def test_futures_candle_model_keeps_contract_identity_and_separate_table():
+    assert FuturesCandle.__tablename__ == "futures_candles"
+    columns = FuturesCandle.__table__.columns
+    assert {"underlying", "exchange", "tradingsymbol", "instrument_token",
+            "expiry", "interval", "timestamp", "open", "high", "low",
+            "close", "volume", "data_source", "fetched_at"} <= set(columns.keys())
+    unique_constraints = [
+        constraint for constraint in FuturesCandle.__table__.constraints
+        if getattr(constraint, "name", None) == "uq_futures_candle_contract_interval_timestamp"
+    ]
+    assert len(unique_constraints) == 1
