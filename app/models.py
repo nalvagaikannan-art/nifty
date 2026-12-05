@@ -403,3 +403,48 @@ class FuturesCandle(Base):
             "underlying", "timestamp",
         ),
     )
+
+
+class OpportunityLedger(Base):
+    """Append-only, instrument-agnostic record of detected market opportunities.
+
+    This is deliberately separate from DailySignalLedger: a candidate can be
+    useful for analysis even when entry-risk authority denies a paper entry.
+    No row in this table represents an order or fill.
+    """
+    __tablename__ = "opportunity_ledger"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_key = Column(String, nullable=False, unique=True, index=True)
+    timestamp = Column(DateTime, nullable=False, index=True)
+    exchange = Column(String(16), nullable=False, index=True)
+    segment = Column(String(24), nullable=False, index=True)
+    symbol = Column(String(80), nullable=False, index=True)
+    instrument_type = Column(String(24), nullable=False, default="UNKNOWN")
+    instrument_token = Column(String(80), nullable=True)
+    tradingsymbol = Column(String(100), nullable=True)
+    direction = Column(String(24), nullable=False, index=True)
+    opportunity_action = Column(String(32), nullable=False)
+    quality_score = Column(Float, nullable=False, default=0)
+    confidence = Column(Float, nullable=False, default=0)
+    reference_price = Column(Float, nullable=True)
+    expiry = Column(String(32), nullable=True)
+    strike = Column(Float, nullable=True)
+    option_type = Column(String(8), nullable=True)
+    lifecycle = Column(String(32), nullable=False, default="WATCH")
+    risk_status = Column(String(32), nullable=False, default="UNASSESSED", index=True)
+    risk_reason = Column(Text, nullable=True)
+    data_source = Column(String(120), nullable=True)
+    data_quality = Column(JSON, nullable=True)
+    evidence = Column(JSON, nullable=True)
+    invalidation = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_opportunity_ledger_exchange_symbol_timestamp",
+              "exchange", "symbol", "timestamp"),
+        Index("ix_opportunity_ledger_segment_timestamp",
+              "segment", "timestamp"),
+        Index("ix_opportunity_ledger_action_score",
+              "opportunity_action", "quality_score"),
+    )
