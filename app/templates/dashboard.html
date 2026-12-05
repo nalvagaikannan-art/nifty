@@ -1052,6 +1052,28 @@
       <div class="lt-guide-footer"><span><b>முக்கியம்:</b> Quality score என்பது தரவரிசை; வெற்றி சதவீதம் அல்ல. WAIT என்றால் உறுதிப்படுத்தப்பட்ட entry இல்லை.</span><a href="/analysis">முழு Analysis Workspace →</a></div>
     </section>
 
+    <section id="lt-workspace-hub" aria-label="Market workspaces" style="margin:12px 0;padding:14px;background:var(--lt-card,#fff);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div><div style="font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--lt-text3);">MARKET WORKSPACES</div><h2 style="font-size:16px;margin:3px 0 0;color:var(--lt-text);">சந்தை வாரியான பணியிடங்கள்</h2></div>
+        <a href="/market" style="font-size:12px;font-weight:750;text-decoration:none;color:var(--lt-blue);">Market Intel →</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;">
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🇮🇳 NSE · Index + F&amp;O Watch</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Index analysis மற்றும் broker-verified F&amp;O stock cash-mover scan. Stock derivative calls தனியாக உறுதிப்படுத்தப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">ANALYSIS WORKSPACE →</span>
+        </a>
+        <a href="/analysis#mcx-workspace" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🪙 MCX · Commodity Futures</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Verified FUTCOM quote / candle கிடைத்தால் futures technical analysis. Options catalogue மட்டும்; CE/PE live analysis இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">FUTURES WORKSPACE →</span>
+        </a>
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🔵 BSE · SENSEX</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">SENSEX index analysis உள்ளது. BSE individual-stock F&amp;O contract coverage இன்னும் சரிபார்க்கப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-blue);">SENSEX ANALYSIS →</span>
+        </a>
+        <div style="padding:12px;border:1px dashed var(--lt-border2);border-radius:11px;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🌅 Overnight / Pre-market</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Previous-day HOLD / EXIT / REVERSE மற்றும் next-day bias report இன்னும் validated workflow ஆக இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-text3);">NOT YET AVAILABLE</span>
+        </div>
+      </div>
+      <p style="margin:9px 0 0;font-size:11px;line-height:1.5;color:var(--lt-text3);">குறிப்பு: இவை வழிசெலுத்தல் மற்றும் coverage விளக்கங்கள். Data source / freshness கிடைக்காவிட்டால் signal உருவாக்கப்படாது; broker order placement இல்லை.</p>
+    </section>
+
     <section id="lt-watchlist" class="lt-watchlist" aria-label="Broker verified NSE watchlist">
       <div class="lt-watchlist-head"><span>Watchlist · NSE F&amp;O</span><span id="lt-watch-count">Loading symbols…</span></div>
       <input id="lt-watch-search" type="search" autocomplete="off" placeholder="Search verified symbols…" aria-label="Search verified watchlist symbols" style="width:100%;box-sizing:border-box;margin:0 0 8px;padding:8px 10px;border:1px solid var(--lt-border2);border-radius:8px;background:var(--lt-gray-bg);color:var(--lt-text);font-size:12px;">
