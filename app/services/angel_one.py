@@ -2523,13 +2523,14 @@ class AngelOneSession:
         interval: str = "ONE_MINUTE",
         from_date: str = "",
         to_date: str = "",
+        contract_info: Optional[Dict] = None,
     ) -> Dict:
         """Return contract identity together with its historical OHLCV candles.
 
         Unlike get_futures_candle_data(), this method preserves the exact
         front-month instrument identity for durable, contract-scoped storage.
         """
-        info = await self._resolve_futures_token(symbol)
+        info = dict(contract_info) if isinstance(contract_info, dict) else await self._resolve_futures_token(symbol)
         if not info:
             raise AngelOneError(f"No futures instrument found for {symbol}")
         candles = await self._fetch_candles(
