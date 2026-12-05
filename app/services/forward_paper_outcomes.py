@@ -1029,7 +1029,7 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
                     continue
 
                 valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon
+                    event_ts, horizon, ledger_row
                 )
 
                 if was_created:
