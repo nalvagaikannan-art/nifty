@@ -38,6 +38,23 @@ async def _has_session_data(report_date):
     return int(count or 0)
 
 
+async def _has_symbol_session_data(report_date, symbol):
+    """Require in-session cash data for this symbol before grading it."""
+    start_ist = datetime.combine(report_date, time(9, 15), tzinfo=IST)
+    end_ist = datetime.combine(report_date, time(15, 30), tzinfo=IST)
+    start_utc = _utc_naive(start_ist)
+    end_utc = _utc_naive(end_ist)
+
+    async with AsyncSessionLocal() as session:
+        count = await session.scalar(
+            select(func.count(MarketData.id))
+            .where(MarketData.timestamp >= start_utc)
+            .where(MarketData.timestamp <= end_utc)
+            .where(MarketData.symbol == symbol)
+        )
+    return int(count or 0)
+
+
 async def _existing_report(report_date):
     async with AsyncSessionLocal() as session:
         row = (
@@ -97,6 +114,23 @@ async def generate_daily_closing_report(now=None):
         symbols = {}
         for symbol in SYMBOLS:
             item = {"symbol": symbol}
+            symbol_rows = await _has_symbol_session_data(report_date, symbol)
+            item["data_coverage"] = {
+                "market_data_rows": symbol_rows,
+                "window_ist": "09:15-15:30",
+            }
+            if symbol_rows == 0:
+                item["status"] = "no_session_data"
+                item["session_study_error"] = "no_symbol_market_data_in_cash_session"
+                item["ledger_performance_error"] = "not_graded_without_symbol_market_data"
+                item["futures_closing_vwap_estimate"] = {
+                    "status": "unavailable",
+                    "reason": "no_symbol_market_data_in_cash_session",
+                    "vwap_estimate": None,
+                    "quality": "broker_candle_derived_estimate_not_exchange_trade_vwap",
+                }
+                symbols[symbol] = item
+                continue
             try:
                 study = await compute_session_study(symbol, days=30)
                 item["session_study"] = study
