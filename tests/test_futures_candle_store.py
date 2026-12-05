@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from app.models import FuturesCandle
 from app.services.futures_candle_store import (
     calculate_broker_candle_vwap_estimate,
+    _daily_futures_vwap_window,
     _parse_candle_timestamp,
 )
 
@@ -126,3 +127,33 @@ def test_futures_vwap_estimate_supports_legacy_and_expiry_1500_to_1530_window():
     assert result["status"] == "available_estimate"
     assert result["observed_bars"] == 30
     assert result["vwap_estimate"] == 100.0
+
+
+def test_daily_futures_vwap_window_preserves_legacy_close():
+    assert _daily_futures_vwap_window(
+        date(2026, 12, 4), "NIFTY", "10DEC2026"
+    ) == (
+        datetime.strptime("15:00", "%H:%M").time(),
+        datetime.strptime("15:30", "%H:%M").time(),
+    )
+
+
+def test_daily_futures_vwap_window_uses_nse_derivatives_close_for_non_expiry():
+    assert _daily_futures_vwap_window(
+        date(2026, 12, 7), "NIFTY", "10DEC2026"
+    ) == (
+        datetime.strptime("15:15", "%H:%M").time(),
+        datetime.strptime("15:45", "%H:%M").time(),
+    )
+
+
+def test_expiring_index_futures_do_not_mislabel_reference_window_as_daily_close_vwap():
+    assert _daily_futures_vwap_window(
+        date(2026, 12, 7), "NIFTY", "07DEC2026"
+    ) is None
+
+
+def test_unknown_index_expiry_fails_closed_for_daily_closing_vwap():
+    assert _daily_futures_vwap_window(
+        date(2026, 12, 7), "NIFTY", "invalid-expiry"
+    ) is None
