@@ -2517,6 +2517,11 @@ class AngelOneSession:
             label=f"{symbol.upper()} FUT"
         )
 
+    async def get_futures_contract_info(self, symbol: str) -> Optional[Dict]:
+        """Resolve and return the exact current front-month futures identity."""
+        info = await self._resolve_futures_token(symbol)
+        return dict(info) if info else None
+
     async def get_futures_candle_snapshot(
         self,
         symbol: str,
