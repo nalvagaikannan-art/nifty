@@ -99,6 +99,12 @@ async def test_report_creates_observational_payload(monkeypatch):
     assert saved.payload["data_basis"]["execution"] == (
         "read_only_observation; no broker orders"
     )
+    sessions = saved.payload["market_sessions"]
+    assert sessions["equity_cash_cts"] == "09:15-15:30 IST"
+    assert sessions["equity_derivatives_normal_session"] == "09:15-15:45 IST"
+    assert sessions["index_derivatives_expiry_day_exception"] == "09:15-15:30 IST"
+    assert sessions["index_expiry_settlement_underlying_vwap"] == "15:00-15:30 IST"
+    assert "not index option contracts" in sessions["cas_applies_to"]
 
 
 @pytest.mark.asyncio
