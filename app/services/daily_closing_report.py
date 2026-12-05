@@ -5,9 +5,10 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.database import AsyncSessionLocal
-from app.models import AnalysisResult, MarketData
+from app.models import DailyClosingReport, MarketData
 
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -39,21 +40,14 @@ async def _has_session_data(report_date):
 
 async def _existing_report(report_date):
     async with AsyncSessionLocal() as session:
-        rows = (
+        row = (
             await session.execute(
-                select(AnalysisResult)
-                .where(AnalysisResult.symbol == "ALL")
-                .where(AnalysisResult.analysis_type == REPORT_TYPE)
-                .order_by(AnalysisResult.id.desc())
-                .limit(30)
+                select(DailyClosingReport.id)
+                .where(DailyClosingReport.report_date_ist == report_date.isoformat())
+                .limit(1)
             )
-        ).scalars().all()
-
-    for row in rows:
-        result = row.result if isinstance(row.result, dict) else {}
-        if result.get("report_date_ist") == report_date.isoformat():
-            return True
-    return False
+        ).scalar_one_or_none()
+    return row is not None
 
 
 async def generate_daily_closing_report(now=None):
@@ -62,6 +56,15 @@ async def generate_daily_closing_report(now=None):
         now = now.replace(tzinfo=IST)
     now = now.astimezone(IST)
     report_date = now.date()
+
+    # session_study observes the option-exit window through 15:50 IST
+    # (15:40 +/- 10 minutes). Do not label it complete before that boundary.
+    if now.time() < time(15, 50):
+        return {
+            "status": "option_exit_window_pending",
+            "report_date_ist": report_date.isoformat(),
+            "required_after_ist": "15:50",
+        }
 
     if await _has_session_data(report_date) == 0:
         return {"status": "no_session_data", "report_date_ist": report_date.isoformat()}
@@ -126,13 +129,20 @@ async def generate_daily_closing_report(now=None):
 
         async with AsyncSessionLocal() as session:
             session.add(
-                AnalysisResult(
-                    symbol="ALL",
-                    analysis_type=REPORT_TYPE,
-                    result=payload,
+                DailyClosingReport(
+                    report_date_ist=report_date.isoformat(),
+                    payload=payload,
                 )
             )
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                # Another worker/process won the unique report-date insert.
+                await session.rollback()
+                return {
+                    "status": "already_exists",
+                    "report_date_ist": report_date.isoformat(),
+                }
 
         logger.info(
             "Daily closing report saved: date=%s symbols=%s",
@@ -143,13 +153,13 @@ async def generate_daily_closing_report(now=None):
 
 
 async def run_daily_closing_report():
-    """Check once a minute; create one report after 15:45 IST on weekdays."""
+    """Check once a minute; create one report after 15:55 IST on weekdays."""
     attempted_date = None
     while True:
         now = datetime.now(IST)
         if (
             now.weekday() < 5
-            and now.time() >= time(15, 45)
+            and now.time() >= time(15, 55)
             and now.time() < time(18, 0)
             and attempted_date != now.date()
         ):
