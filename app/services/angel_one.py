@@ -208,6 +208,8 @@ class AngelOneSession:
         # from overlapping across LTP, futures, option-chain, candles and positions.
         self._broker_io_lock = asyncio.Lock()
         self._last_call_ts: float = 0.0
+        # Timestamp the actual SDK invocation, not only its queued reservation.
+        self._last_sdk_call_start_ts: float = 0.0
 
         # Waiting broker calls are ordered by priority, then FIFO.
         # The actual SmartAPI call is still performed outside this gate.
@@ -341,7 +343,27 @@ class AngelOneSession:
         only after acquiring the lock so a concurrent session recovery is honored.
         """
         async with self._broker_io_lock:
+            # _throttle() reserves priority slots before this lock is acquired.
+            # A slow preceding SDK call can therefore make reserved slots bunch
+            # up at lock release. Enforce the minimum interval again against the
+            # real invocation start while holding the broker-wide I/O lock.
+            while True:
+                interval_wait = max(
+                    0.0,
+                    _MIN_CALL_INTERVAL
+                    - (time.monotonic() - self._last_sdk_call_start_ts),
+                )
+                cooldown_wait = max(
+                    0.0,
+                    self._rate_limit_cooldown_until - time.time(),
+                )
+                wait = max(interval_wait, cooldown_wait)
+                if wait <= 0:
+                    break
+                await asyncio.sleep(wait)
+
             method = getattr(self._obj, method_name)
+            self._last_sdk_call_start_ts = time.monotonic()
             return await asyncio.to_thread(method, *args, **kwargs)
 
     @property
