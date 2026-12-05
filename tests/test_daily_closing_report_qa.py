@@ -91,7 +91,7 @@ async def test_report_creates_observational_payload(monkeypatch):
             return False
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
-    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
+    monkeypatch.setattr(report, "_has_symbol_session_data", _symbol_has_data)
     monkeypatch.setattr(report, "_existing_report", exists)
     monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
 
@@ -172,7 +172,7 @@ async def test_report_preserves_partial_symbol_failures(monkeypatch):
             return False
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
-    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
+    monkeypatch.setattr(report, "_has_symbol_session_data", _symbol_has_data)
     monkeypatch.setattr(report, "_existing_report", exists)
     monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
     monkeypatch.setattr(session_study, "compute_session_study", study)
@@ -200,7 +200,7 @@ async def test_report_waits_until_option_exit_window_is_complete(monkeypatch):
         return 10
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
-    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
+    monkeypatch.setattr(report, "_has_symbol_session_data", _symbol_has_data)
 
     result = await report.generate_daily_closing_report(
         datetime(2026, 12, 4, 15, 50, tzinfo=IST)
@@ -250,7 +250,7 @@ async def test_report_handles_concurrent_unique_date_insert(monkeypatch):
             return False
 
     monkeypatch.setattr(report, "_has_session_data", has_data)
-    monkeypatch.setattr(report, "_has_symbol_session_data", lambda _date, _symbol: 1)
+    monkeypatch.setattr(report, "_has_symbol_session_data", _symbol_has_data)
     monkeypatch.setattr(report, "_existing_report", exists)
     monkeypatch.setattr(report, "AsyncSessionLocal", FakeSessionContext)
     monkeypatch.setattr(session_study, "compute_session_study", study)
