@@ -234,6 +234,8 @@ class AngelOneSession:
         # requests and reuse short-lived data instead of exhausting SmartAPI.
         self._mcx_quote_cache: dict[str, tuple[float, Dict]] = {}
         self._mcx_quote_lock = asyncio.Lock()
+        # Coalesce forced NSE F&O scans across all browser tabs in this process.
+        self._fno_stock_scan_lock = asyncio.Lock()
         self._mcx_candle_cache: dict[tuple, tuple[float, List[Dict]]] = {}
         self._mcx_candle_lock = asyncio.Lock()
 
@@ -572,6 +574,19 @@ class AngelOneSession:
         return _verified_nse_fno_stock_symbols(self._instruments or [])
 
     async def get_fno_stock_market_scan(self, cache_ttl: float = 45.0) -> Dict:
+        """Share one in-flight F&O scan across all callers, including force-refresh tabs."""
+        async with self._fno_stock_scan_lock:
+            # Re-check the cache only after acquiring the lock: a concurrent
+            # force-refresh caller should reuse the just-completed scan rather
+            # than launch a second broker-wide batch immediately afterwards.
+            now_mono = time.monotonic()
+            cached = getattr(self, "_fno_stock_scan_cache", None)
+            cached_at = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
+            if isinstance(cached, dict) and now_mono - cached_at < max(0.0, cache_ttl):
+                return {**cached, "cache_hit": True, "coalesced": True}
+            return await self._fetch_fno_stock_market_scan()
+
+    async def _fetch_fno_stock_market_scan(self) -> Dict:
         """Batch-scan NSE F&O cash EQ quotes; no per-symbol LTP fan-out.
 
         Uses the verified instrument master and Angel FULL quote endpoint in
