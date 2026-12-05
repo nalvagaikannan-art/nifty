@@ -21,14 +21,14 @@ import logging
 import math
 
 from app.services.contract_specs import resolve_lot_size
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import Column, String, Float, Integer, DateTime, JSON, Boolean, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import Base, AsyncSessionLocal
-from app.utils.helpers import now_utc_naive
+from app.utils.helpers import IST, UTC, now_ist, now_utc_naive
 
 logger = logging.getLogger(__name__)
 
@@ -318,16 +318,26 @@ async def get_paper_trade_stats(symbol: Optional[str] = None) -> Dict:
     Signal strength calibration data-க்கான foundation.
     """
     async with AsyncSessionLocal() as session:
-        q = select(PaperTrade).where(PaperTrade.status != STATUS_OPEN)
+        # Keep the closed-trade and open-trade populations aligned when a
+        # symbol filter is requested. Count open trades even when there are
+        # no closed trades yet.
+        open_stmt = select(func.count()).select_from(PaperTrade).where(
+            PaperTrade.status == STATUS_OPEN
+        )
         if symbol:
-            q = q.where(PaperTrade.symbol == symbol.upper())
+            normalized_symbol = symbol.strip().upper()
+            q = q.where(PaperTrade.symbol == normalized_symbol)
+            open_stmt = open_stmt.where(PaperTrade.symbol == normalized_symbol)
+        open_q = await session.execute(open_stmt)
+        open_count = open_q.scalar() or 0
+
         result = await session.execute(q)
         trades = result.scalars().all()
 
         if not trades:
             return {
                 "total_trades": 0,
-                "open_trades":  0,
+                "open_trades":  open_count,
                 "wins":         0,
                 "losses":       0,
                 "win_rate":     None,
@@ -342,12 +352,6 @@ async def get_paper_trade_stats(symbol: Optional[str] = None) -> Dict:
         losses = [t for t in trades if (t.pnl or 0) < 0]
         total_pnl = sum(t.pnl or 0 for t in trades)
         avg_r = sum(t.r_multiple or 0 for t in trades) / len(trades)
-
-        # Count open trades
-        open_q = await session.execute(
-            select(func.count()).select_from(PaperTrade).where(PaperTrade.status == STATUS_OPEN)
-        )
-        open_count = open_q.scalar() or 0
 
         # By market regime
         by_regime: Dict = {}
@@ -411,14 +415,22 @@ async def get_paper_trade_stats(symbol: Optional[str] = None) -> Dict:
         }
 
 
-async def get_daily_pnl() -> float:
-    """Today's realized P&L from paper trades"""
+async def get_daily_pnl(symbol: Optional[str] = None) -> float:
+    """Today's realized P&L using the IST calendar day (timestamps are stored as UTC-naive)."""
     async with AsyncSessionLocal() as session:
-        today = now_utc_naive().date()
+        today_ist = now_ist().date()
+        start_ist = datetime.combine(today_ist, time.min, tzinfo=IST)
+        end_ist = start_ist + timedelta(days=1)
+        start_utc = start_ist.astimezone(UTC).replace(tzinfo=None)
+        end_utc = end_ist.astimezone(UTC).replace(tzinfo=None)
+
         q = select(PaperTrade).where(
             PaperTrade.status != STATUS_OPEN,
-            func.date(PaperTrade.closed_at) == today
+            PaperTrade.closed_at >= start_utc,
+            PaperTrade.closed_at < end_utc,
         )
+        if symbol:
+            q = q.where(PaperTrade.symbol == symbol.strip().upper())
         result = await session.execute(q)
         trades = result.scalars().all()
         return sum(t.pnl or 0 for t in trades)
