@@ -2517,6 +2517,28 @@ class AngelOneSession:
             label=f"{symbol.upper()} FUT"
         )
 
+    async def get_futures_candle_snapshot(
+        self,
+        symbol: str,
+        interval: str = "ONE_MINUTE",
+        from_date: str = "",
+        to_date: str = "",
+    ) -> Dict:
+        """Return contract identity together with its historical OHLCV candles.
+
+        Unlike get_futures_candle_data(), this method preserves the exact
+        front-month instrument identity for durable, contract-scoped storage.
+        """
+        info = await self._resolve_futures_token(symbol)
+        if not info:
+            raise AngelOneError(f"No futures instrument found for {symbol}")
+        candles = await self._fetch_candles(
+            info["exchange"], info["token"], interval, from_date, to_date,
+            label=f"{symbol.upper()} FUT {info.get('tradingsymbol') or ''}",
+            fail_fast_rate_limit=True,
+        )
+        return {"contract": dict(info), "candles": candles}
+
     async def _resolve_futures_token(self, symbol: str) -> Optional[Dict]:
         """
         Nearest-expiry NFO index-future token for `symbol`, resolved from
