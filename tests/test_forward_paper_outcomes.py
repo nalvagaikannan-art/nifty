@@ -751,3 +751,68 @@ async def test_sampled_sl_truncation_does_not_claim_stop_not_touched(
             "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
         )
         assert outcome.details["sampled_sl_window_complete"] is False
+
+def test_sampled_target_first_is_recorded_before_later_stop():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [
+            (event + timedelta(minutes=1), 111.0),
+            (event + timedelta(minutes=2), 121.0),
+            (event + timedelta(minutes=3), 79.0),
+        ],
+    )
+
+    assert result["first_barrier"] == "T1"
+    assert result["status"] == "TARGET_T1_CROSSED_IN_SAMPLED_QUOTES"
+    assert result["target_status"] == "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+    assert result["targets_before_stop"] == ["T1", "T2"]
+    assert result["targets_after_stop"] == []
+    assert result["stop_loss_status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_stop_first_keeps_later_target_separate():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY PE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [
+            (event + timedelta(minutes=1), 79.0),
+            (event + timedelta(minutes=2), 111.0),
+        ],
+    )
+
+    assert result["first_barrier"] == "STOP_LOSS"
+    assert result["targets_before_stop"] == []
+    assert result["targets_after_stop"] == ["T1"]
+    assert result["target_status"] == "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_same_timestamp_target_and_stop_is_ambiguous():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [(event + timedelta(minutes=1), 110.0)],
+    )
+
+    assert result["first_barrier"] == "AMBIGUOUS_SAME_TIMESTAMP"
+    assert result["status"] == "AMBIGUOUS_STOP_TARGET_SAME_TIMESTAMP"
+
+
+def test_sampled_target_levels_must_be_valid_for_sell_action():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "SELL CE",
+        100.0,
+        {"sl": 120.0, "t1": 90.0, "t2": 80.0, "t3": 70.0},
+        [(event + timedelta(minutes=1), 89.0)],
+    )
+
+    assert result["first_barrier"] == "T1"
+    assert result["targets_before_stop"] == ["T1"]
+    assert result["target_levels"] == {"T1": 90.0, "T2": 80.0, "T3": 70.0}
