@@ -2242,6 +2242,12 @@ async def strike_recommendation(
         "strategy":        dec.get("strategy", ""),
         "strategy_reason": dec.get("strategy_reason", ""),
         "strikes":         strikes if fresh_entry_allowed else [],
+        # Opportunity data is visible for analysis even when entry authority denies a paper entry.
+        # Keep the legacy `strikes` field risk-gated for execution-oriented consumers.
+        "opportunity_action": best if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else "WAIT",
+        "opportunity_strikes": strikes if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else [],
+        "opportunity_entry_status": "PAPER_ENTRY_ALLOWED" if fresh_entry_allowed else "ANALYSIS_ONLY",
+        "opportunity_entry_reason": v3_gate.get("reason") if not fresh_entry_allowed else None,
         "price_levels":    (price_levels) if fresh_entry_allowed else None,
         "strategy_detail": (strategy_detail) if fresh_entry_allowed else None,
         "time_session":    time_info.get("session", ""),
