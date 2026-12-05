@@ -1585,7 +1585,15 @@ function ltRenderAllSignalBoard(results){
     }
 
     var d = item.data || {};
-    var action = ltAllSignalAction(d);
+    // The board is an opportunity-analysis surface, not an order-entry gate.
+    // Prefer the backend's explicit opportunity decision; keep the canonical
+    // entry action separately risk-gated for execution-oriented consumers.
+    var opportunityAction = String(d.opportunity_action || '').toUpperCase().trim();
+    var validOpportunity = ['BUY CE','BUY PE','SELL CE','SELL PE'].includes(opportunityAction);
+    var action = validOpportunity ? opportunityAction : ltAllSignalAction(d);
+    var entryStatus = String(d.opportunity_entry_status || (
+      d.fresh_entry_allowed === true ? 'PAPER_ENTRY_ALLOWED' : 'ANALYSIS_ONLY'
+    ));
     var rawSpot = d.spot;
 
     if(rawSpot && typeof rawSpot === 'object'){
@@ -1600,7 +1608,9 @@ function ltRenderAllSignalBoard(results){
 
     var type = action.endsWith('CE') ? 'CE'
       : action.endsWith('PE') ? 'PE' : null;
-    var strikes = Array.isArray(d.strikes) ? d.strikes : [];
+    var strikes = Array.isArray(d.opportunity_strikes)
+      ? d.opportunity_strikes
+      : (Array.isArray(d.strikes) ? d.strikes : []);
     var pick = type ? (strikes.find(function(s){
       return String(s.type || '').toUpperCase() === type;
     }) || null) : null;
@@ -1633,6 +1643,7 @@ function ltRenderAllSignalBoard(results){
       symbol:item.symbol,
       error:false,
       action:action,
+      entryStatus:entryStatus,
       strength:ltAllSignalStrength(d),
       risk:ltAllSignalRisk(d),
       spotText:spotText,
@@ -1688,6 +1699,9 @@ function ltRenderAllSignalBoard(results){
       lead +
       '<div class="lt-all-signal-symbol">' + ltEsc(r.symbol) + '</div>' +
       '<div class="lt-all-signal-action">' + ltEsc(r.action) + '</div>' +
+      (r.entryStatus !== 'PAPER_ENTRY_ALLOWED'
+        ? '<div class="lt-all-signal-meta">ANALYSIS ONLY · Paper entry not approved</div>'
+        : '<div class="lt-all-signal-meta">Paper-entry gate approved</div>') +
       '<div class="lt-all-signal-meta">Strength: ' + ltEsc(strength) +
         '<br>Risk: ' + ltEsc(r.risk) +
         (r.closed ? ' | Market closed' : '') + '</div>' +
