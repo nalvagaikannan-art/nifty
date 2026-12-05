@@ -480,7 +480,10 @@ async def run_periodic_paper_capture(analyzer: MarketAnalyzer) -> None:
 
     cycle_index = 0
     while True:
-        if not is_market_hours_ist():
+        # Mixed-expiry index options remain tradable until the derivatives
+        # close after cash CTS ends. The strategy route's own freshness and
+        # entry-authority gates still decide whether a new call is permitted.
+        if not _is_option_chain_market_hours_ist():
             await asyncio.sleep(PAPER_CAPTURE_CLOSED_RECHECK_SEC)
             continue
 
