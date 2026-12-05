@@ -594,12 +594,6 @@ class AngelOneSession:
         it deliberately does not claim relative volume, news, fundamentals,
         or an options entry recommendation.
         """
-        now_mono = time.monotonic()
-        cached = getattr(self, "_fno_stock_scan_cache", None)
-        cached_at = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
-        if isinstance(cached, dict) and now_mono - cached_at < cache_ttl:
-            return {**cached, "cache_hit": True}
-
         await self.ensure_session()
         await self._ensure_instruments()
         index_names = set(self.NFO_SYMBOL_MAP.values())
