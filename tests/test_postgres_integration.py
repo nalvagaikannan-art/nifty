@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import asyncpg
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from app.database import Base
 from app.db_lifecycle import initialize_database_schema
 from app.models import DailySignalLedger, ForwardPaperOutcome  # register production tables
+from app.services import forward_paper_outcomes as outcome_service
 
 
 @pytest.mark.asyncio
@@ -384,6 +385,80 @@ async def test_postgres_forward_outcome_foreign_key_cascade():
         async with sessions() as session:
             orphan = await session.get(ForwardPaperOutcome, outcome_id)
             assert orphan is None
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(DailySignalLedger).where(
+                    DailySignalLedger.ledger_key == ledger_key
+                )
+            )
+            await session.commit()
+        await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_scheduler_runs_serialize_outcome_creation(
+    monkeypatch,
+):
+    """Concurrent app graders must serialize on source ledger row locks."""
+    database_url = os.getenv("POSTGRES_TEST_URL")
+    if not database_url:
+        pytest.skip("POSTGRES_TEST_URL is not configured")
+
+    ledger_key = f"qa-postgres-scheduler-lock-{uuid.uuid4().hex}"
+    event_ts = datetime(2026, 12, 4, 4, 0)  # 09:30 IST, UTC-naive
+    run_at = event_ts + timedelta(minutes=1)
+    engine = create_async_engine(database_url, pool_pre_ping=True)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    # This test isolates the transaction/locking behavior from the separate
+    # strategy-risk eligibility contract already covered by unit tests.
+    monkeypatch.setattr(outcome_service, "AsyncSessionLocal", sessions)
+    monkeypatch.setattr(outcome_service, "_eligible", lambda row: True)
+
+    try:
+        await initialize_database_schema(engine, Base.metadata)
+        async with sessions() as session:
+            session.add(
+                DailySignalLedger(
+                    timestamp=event_ts,
+                    symbol="NIFTY",
+                    action="BUY CE",
+                    option_type="CE",
+                    strike=25000.0,
+                    expiry="31DEC2026",
+                    spot=25000.0,
+                    signal_strength=60.0,
+                    confidence=60.0,
+                    lifecycle="CONFIRMED_CALL",
+                    confirmations=3,
+                    ledger_key=ledger_key,
+                    entry_snapshot={"paper_only": True, "actual_trade": False},
+                )
+            )
+            await session.commit()
+
+        first, second = await asyncio.gather(
+            outcome_service.process_forward_paper_outcomes(now=run_at),
+            outcome_service.process_forward_paper_outcomes(now=run_at),
+        )
+        assert first["ledger_rows_seen"] == 1
+        assert second["ledger_rows_seen"] == 1
+        assert first["outcome_rows_created"] + second["outcome_rows_created"] == 5
+
+        async with sessions() as session:
+            rows = (
+                await session.scalars(
+                    select(ForwardPaperOutcome)
+                    .join(
+                        DailySignalLedger,
+                        DailySignalLedger.id == ForwardPaperOutcome.ledger_id,
+                    )
+                    .where(DailySignalLedger.ledger_key == ledger_key)
+                    .order_by(ForwardPaperOutcome.horizon_minutes)
+                )
+            ).all()
+            assert [row.horizon_minutes for row in rows] == [5, 10, 15, 30, 60]
+            assert all(row.status == "pending" for row in rows)
     finally:
         async with sessions() as session:
             await session.execute(
