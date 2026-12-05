@@ -9,7 +9,7 @@ from app.services.ai_engine import AIEngine
 from app.utils.helpers import is_market_hours_ist
 from app.schemas import DashboardStatusResponse, DashboardSummaryResponse
 from app.database import AsyncSessionLocal
-from app.models import DailyClosingReport
+from app.models import AnalysisResult, DailyClosingReport
 
 router = APIRouter()
 
@@ -85,11 +85,30 @@ async def dashboard_daily_closing_report():
             )
         ).scalars().first()
 
-    if row is None:
+    if row is not None:
+        return {
+            "available": True,
+            "timestamp": row.created_at.isoformat() if row.created_at else None,
+            "report": row.payload if isinstance(row.payload, dict) else {},
+        }
+
+    # Backward compatibility for any report saved before the dedicated table existed.
+    async with AsyncSessionLocal() as session:
+        legacy = (
+            await session.execute(
+                select(AnalysisResult)
+                .where(AnalysisResult.symbol == "ALL")
+                .where(AnalysisResult.analysis_type == "daily_closing_report")
+                .order_by(AnalysisResult.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    if legacy is None:
         return {"available": False, "report": None}
 
     return {
         "available": True,
-        "timestamp": row.created_at.isoformat() if row.created_at else None,
-        "report": row.payload if isinstance(row.payload, dict) else {},
+        "timestamp": legacy.timestamp.isoformat() if legacy.timestamp else None,
+        "report": legacy.result if isinstance(legacy.result, dict) else {},
     }
