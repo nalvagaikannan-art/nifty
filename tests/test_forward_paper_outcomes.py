@@ -164,7 +164,7 @@ def test_scheduler_batch_query_locks_ledger_rows_on_postgresql():
     now = datetime(2026, 12, 5, 10, 0)
 
     statement = outcomes._locked_ledger_batch_stmt(cutoff, now, 2500)
-    compiled = str(statement.compile(dialect=postgresql.dialect()))
+    compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
 
     assert "FOR UPDATE" in compiled
     assert "LIMIT 2000" in compiled
