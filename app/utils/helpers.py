@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 import logging
@@ -8,26 +8,123 @@ logger = logging.getLogger(__name__)
 
 IST = ZoneInfo("Asia/Kolkata")
 
+UTC = timezone.utc
+
+
+def now_ist() -> datetime:
+    """Current timezone-aware India Standard Time."""
+    return datetime.now(IST)
+
+
+def intraday_hold_days_to_close(timestamp) -> float:
+    """Fractional calendar days from a market snapshot timestamp to 15:30 IST.
+
+    Used for intraday option theta only.  The snapshot timestamp is the
+    authoritative starting point; no arbitrary 0.25/0.5/1.0-day assumption is
+    introduced.  Naive timestamps are treated as UTC to match the existing
+    application's timestamp handling.
+    """
+    if timestamp is None:
+        return 0.0
+
+    try:
+        if isinstance(timestamp, datetime):
+            ts = timestamp
+        elif isinstance(timestamp, (int, float)):
+            value = float(timestamp)
+            if abs(value) > 100_000_000_000:
+                value /= 1000.0
+            ts = datetime.fromtimestamp(value, tz=UTC)
+        else:
+            text = str(timestamp).strip()
+            ts = datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+
+        ts = ts.astimezone(IST)
+        market_close = ts.replace(
+            hour=15, minute=30, second=0, microsecond=0
+        )
+
+        remaining_seconds = max(
+            0.0, (market_close - ts).total_seconds()
+        )
+        return remaining_seconds / 86400.0
+
+    except (TypeError, ValueError, OverflowError, OSError):
+        logger.debug(
+            "Unable to parse market snapshot timestamp for intraday theta: %r",
+            timestamp,
+        )
+        return 0.0
+
+
+def now_utc_aware() -> datetime:
+    """Current timezone-aware UTC instant."""
+    return datetime.now(UTC)
+
+
+def now_utc_naive() -> datetime:
+    """Current UTC as naive datetime for existing DB DateTime columns."""
+    return now_utc_aware().replace(tzinfo=None)
+
+
+def epoch_to_ist(value) -> datetime:
+    """Convert Unix epoch seconds to timezone-aware IST."""
+    return datetime.fromtimestamp(
+        float(value),
+        tz=UTC,
+    ).astimezone(IST)
+
+
+def epoch_ms_to_ist(value) -> datetime:
+    """Convert Unix epoch milliseconds to timezone-aware IST."""
+    return epoch_to_ist(float(value) / 1000.0)
+
+
+def parse_timestamp_ist(value):
+    """Parse ISO/datetime input and normalize it to timezone-aware IST."""
+    if value is None:
+        return None
+
+    try:
+        if isinstance(value, datetime):
+            ts = value
+        else:
+            text = str(value).strip()
+            if not text:
+                return None
+
+            ts = datetime.fromisoformat(
+                text.replace("Z", "+00:00")
+            )
+
+        if ts.tzinfo is None:
+            return ts.replace(tzinfo=IST)
+
+        return ts.astimezone(IST)
+
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 # NSE trading holidays (equity + equity-derivatives segments), keyed by year.
 # Weekday holidays only — dates that already fall on Sat/Sun are omitted since
 # is_market_hours_ist() already returns False for weekends regardless.
 #
-# Source: NSE's official published calendar (verified against
-# https://www.angelone.in/nse-holidays for 2026 as of Aug 2026).
+# Source: NSE's official Market Timings & Holidays page:
+# https://www.nseindia.com/resources/exchange-communication-holidays
+# The 2026 entries below match NSE's published 2026 equity/F&O calendar.
 #
-# IMPORTANT: NSE typically publishes each year's holiday circular around
-# November/December of the *preceding* year. As of Aug 2026 (this codebase's
-# last update), NSE has NOT yet published an official 2027 calendar — third
-# party "Indian holidays 2027" lists exist but are generic national-holiday
-# lists, not NSE's specific trading-holiday circular (they don't match:
-# e.g. general lists include Makar Sankranti / Hindi Diwas, which are not
-# NSE trading holidays, while omitting NSE-specific ones like Ram Navami).
-# Fabricating those dates here would be worse than leaving the year absent —
-# see the fallback behavior in is_market_hours_ist() below.
+# IMPORTANT: As checked on 2026-12-05, NSE's official holiday page still
+# displays the 2026 calendar; no official 2027 trading-holiday circular was
+# available there. Third-party estimates are not exchange calendars. Do not
+# infer or fabricate 2027 closures; keep the year absent until NSE publishes
+# its circular. See the explicit fallback behavior in is_market_hours_ist().
 #
-# ACTION REQUIRED EACH DECEMBER: once NSE publishes the next year's circular
-# (check https://www.nseindia.com/resources/exchange-communication-holidays),
-# add a new `NSE_HOLIDAYS[<year>] = {...}` entry below.
+# ACTION REQUIRED: check the official NSE page when the next year's circular
+# is published, then add a new `NSE_HOLIDAYS[<year>] = {...}` entry below.
 NSE_HOLIDAYS = {
     2026: {
         date(2026, 1, 26),   # Republic Day
@@ -48,8 +145,9 @@ NSE_HOLIDAYS = {
         # Note: Oct 21, 2026 (Wed) is a special Muhurat Trading session on
         # Diwali Laxmi Pujan — NOT a full holiday, deliberately excluded.
     },
-    # 2027: not yet published by NSE as of this codebase's last update (Aug
-    # 2026) — add here once available. Until then, years with no entry fall
+    # 2027: not yet published by NSE as checked on 2026-12-05 — add here
+    # once the official exchange circular is available. Until then, years
+    # with no entry fall
     # back to a weekday+trading-hours-only check (see below), which will
     # incorrectly treat holidays in that year as open days. This is
     # preferable to guessing wrong dates.

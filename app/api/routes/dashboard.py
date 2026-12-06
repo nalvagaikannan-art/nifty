@@ -1,16 +1,36 @@
 import asyncio
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from app.services.market_analyzer import MarketAnalyzer
 from app.services.history_service import save_market_snapshot
 from app.api.deps import get_analyzer, get_angel_session, get_ai_engine
 from app.services.angel_one import AngelOneSession
 from app.services.ai_engine import AIEngine
-from app.utils.helpers import is_market_hours_ist
+from app.utils.helpers import is_market_hours_ist, now_ist, NSE_HOLIDAYS
+from app.utils.market_session import derivative_chain_close_ist
+from app.schemas import DashboardStatusResponse, DashboardSummaryResponse
+from app.database import AsyncSessionLocal
+from app.models import AnalysisResult, DailyClosingReport
 
 router = APIRouter()
 
 
-@router.get("/status")
+def _is_derivatives_chain_open_ist(now=None):
+    """Whether the mixed-expiry index option-chain session is open."""
+    now = now or now_ist()
+    if now.tzinfo is not None:
+        now = now.astimezone(now_ist().tzinfo)
+    if now.weekday() >= 5 or now.date() in NSE_HOLIDAYS.get(now.year, set()):
+        return False
+    market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    close_time = derivative_chain_close_ist(now.date())
+    market_close = now.replace(
+        hour=close_time.hour, minute=close_time.minute, second=0, microsecond=0
+    )
+    return market_open <= now <= market_close
+
+
+@router.get("/status", response_model=DashboardStatusResponse)
 async def dashboard_status(
     angel: AngelOneSession = Depends(get_angel_session),
     ai: AIEngine = Depends(get_ai_engine),
@@ -32,21 +52,21 @@ async def dashboard_status(
         "ai_providers_available": ai.order,
         "angel_one_connected": angel_connected,
         "market_open": is_market_hours_ist(),
+        "derivatives_chain_open": _is_derivatives_chain_open_ist(),
     }
 
 
-@router.get("/summary")
+@router.get("/summary", response_model=DashboardSummaryResponse)
 async def dashboard_summary(analyzer: MarketAnalyzer = Depends(get_analyzer)):
-    symbols = ["NIFTY", "BANKNIFTY", "FINNIFTY"]
+    symbols = ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
 
     async def _one(sym):
         try:
             data = await analyzer.get_full_market_overview(sym)
             dec  = data.get("decision", {})
-            await save_market_snapshot(data["spot"])
             return sym, {
                 "price":       data["spot"]["price"],
-                "change":      data["spot"]["change_percent"],
+                "change":      data["spot"].get("change_percent", 0),
                 "high":        data["spot"].get("high", 0),
                 "low":         data["spot"].get("low", 0),
                 "pcr":         data.get("pcr", 0),
@@ -68,3 +88,44 @@ async def dashboard_summary(analyzer: MarketAnalyzer = Depends(get_analyzer)):
 
     pairs = await asyncio.gather(*(_one(s) for s in symbols))
     return dict(pairs)
+
+
+@router.get("/daily-closing-report")
+async def dashboard_daily_closing_report():
+    """Return the latest persisted daily closing report; read-only."""
+    async with AsyncSessionLocal() as session:
+        row = (
+            await session.execute(
+                select(DailyClosingReport)
+                .order_by(DailyClosingReport.report_date_ist.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    if row is not None:
+        return {
+            "available": True,
+            "timestamp": row.created_at.isoformat() if row.created_at else None,
+            "report": row.payload if isinstance(row.payload, dict) else {},
+        }
+
+    # Backward compatibility for any report saved before the dedicated table existed.
+    async with AsyncSessionLocal() as session:
+        legacy = (
+            await session.execute(
+                select(AnalysisResult)
+                .where(AnalysisResult.symbol == "ALL")
+                .where(AnalysisResult.analysis_type == "daily_closing_report")
+                .order_by(AnalysisResult.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+
+    if legacy is None:
+        return {"available": False, "report": None}
+
+    return {
+        "available": True,
+        "timestamp": legacy.timestamp.isoformat() if legacy.timestamp else None,
+        "report": legacy.result if isinstance(legacy.result, dict) else {},
+    }
