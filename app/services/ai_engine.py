@@ -9,7 +9,8 @@ BUG FIX (2026-08-16):
   code-ல் மட்டும் "3.x" versions-ஆக தவறா type ஆயிருந்தது.
   Fix: gemini-2.5-flash → gemini-2.5-flash-lite → gemini-2.0-flash
 """
-import os, json, re, logging
+import os, json, re, logging, time
+from datetime import datetime, timedelta
 from typing import Dict
 import google.generativeai as genai
 from openai import AsyncOpenAI
@@ -17,6 +18,8 @@ from pydantic import ValidationError
 from app.config import settings
 from app.exceptions import AIProviderError
 from app.schemas import AIAnalysisResponse
+from app.database import AsyncSessionLocal
+from app.models import AIProviderEvent
 
 logger = logging.getLogger(__name__)
 
@@ -64,62 +67,126 @@ class AIEngine:
         # wraps in try/except AIProviderError.
         self.order = order
 
+    def readiness_status(self) -> Dict:
+        """Safe provider readiness metadata; never exposes API key values."""
+        configured = {
+            "gemini": bool(self.keys.get("gemini")),
+            "openai": bool(self.keys.get("openai")),
+            "deepseek": bool(self.keys.get("deepseek")),
+        }
+        return {
+            "configured": configured,
+            "gemini_enabled": GEMINI_ENABLED,
+            "primary_provider": str(settings.ai_provider or "").lower(),
+            "effective_provider_order": list(self.order),
+            "ready": bool(self.order),
+            "mode": "ai_validator_and_explainer" if self.order else "rule_engine_only",
+            "models": {
+                "gemini": list(GEMINI_MODELS) if "gemini" in self.order else [],
+                "openai": [OPENAI_MODEL] if "openai" in self.order else [],
+                "deepseek": [DEEPSEEK_MODEL] if "deepseek" in self.order else [],
+            },
+            "note": "Readiness only; a successful live provider response is recorded separately when an analysis request invokes AI.",
+        }
+
+    @staticmethod
+    def _error_category(exc: Exception) -> str:
+        """Return a low-cardinality category; never persist exception text."""
+        name = type(exc).__name__.lower()
+        message = str(exc).lower()
+        if "timeout" in name or "timeout" in message:
+            return "timeout"
+        if any(token in message for token in ("429", "rate limit", "resource exhausted")):
+            return "rate_limited"
+        if any(token in message for token in ("401", "403", "unauthorized", "api key", "permission")):
+            return "authentication"
+        if isinstance(exc, (json.JSONDecodeError, ValidationError)):
+            return "invalid_response"
+        if isinstance(exc, AIProviderError):
+            return "provider_error"
+        return "provider_error"
+
+    async def _record_provider_event(
+        self, provider: str, outcome: str, latency_ms: float,
+        error_category: str = None, attempt_number: int = 1,
+    ) -> None:
+        """Best-effort durable telemetry. A telemetry outage never blocks analysis."""
+        try:
+            async with AsyncSessionLocal() as session:
+                session.add(AIProviderEvent(
+                    timestamp=datetime.utcnow(),
+                    provider=str(provider)[:24],
+                    outcome=outcome,
+                    latency_ms=max(0.0, float(latency_ms)),
+                    error_category=error_category,
+                    attempt_number=max(1, int(attempt_number)),
+                ))
+                await session.commit()
+                # Bound storage to the latest 2,000 events / 30 days.
+                from sqlalchemy import delete, select
+                cutoff = datetime.utcnow() - timedelta(days=30)
+                await session.execute(
+                    delete(AIProviderEvent).where(AIProviderEvent.timestamp < cutoff)
+                )
+                stale_ids = (
+                    select(AIProviderEvent.id)
+                    .order_by(AIProviderEvent.timestamp.desc(), AIProviderEvent.id.desc())
+                    .offset(2000)
+                )
+                await session.execute(
+                    delete(AIProviderEvent).where(AIProviderEvent.id.in_(stale_ids))
+                )
+                await session.commit()
+        except Exception as exc:
+            logger.warning("AI provider telemetry persistence failed (%s)", type(exc).__name__)
+
     async def analyze_market(self, market_data: Dict) -> Dict:
         if not self.order:
             raise AIProviderError("No AI provider API key configured")
         decision = market_data.get("decision", {})
-        prompt   = self._build_prompt(market_data, decision)
+        prompt = self._build_prompt(market_data, decision)
 
         errors = {}
-        for provider in self.order:
+        for attempt_number, provider in enumerate(self.order, start=1):
+            started = time.perf_counter()
             try:
-                text   = await self._call(provider, prompt)
+                text = await self._call(provider, prompt)
                 parsed = self._parse(text)
                 ai_agrees = parsed.get("market_bias", "") == decision.get("market_bias", "").upper()
-                parsed["rule_market_bias"]    = decision.get("market_bias")
-                parsed["bull_score"]          = decision.get("bull_score", 0)
-                parsed["bear_score"]          = decision.get("bear_score", 0)
-                parsed["margin"]               = decision.get(
+                parsed["rule_market_bias"] = decision.get("market_bias")
+                parsed["bull_score"] = decision.get("bull_score", 0)
+                parsed["bear_score"] = decision.get("bear_score", 0)
+                parsed["margin"] = decision.get(
                     "margin",
                     (decision.get("bull_score", 0) or 0)
                     - (decision.get("bear_score", 0) or 0),
                 )
-                parsed["rule_confidence"]     = decision.get("confidence", 0)
-                parsed["ai_agrees"]           = ai_agrees
-                parsed["_provider"]           = provider
-                # AI is a validator/explainer, not a confidence calculator.
-                # Never manufacture +5/-8 confidence from model agreement.
-                parsed["confidence"]          = decision.get("confidence", 0)
-                parsed["market_bias"]         = decision.get("market_bias", parsed.get("market_bias", "Sideways"))
+                parsed["rule_confidence"] = decision.get("confidence", 0)
+                parsed["ai_agrees"] = ai_agrees
+                parsed["_provider"] = provider
+                parsed["confidence"] = decision.get("confidence", 0)
+                parsed["market_bias"] = decision.get("market_bias", parsed.get("market_bias", "Sideways"))
                 parsed["bullish_probability"] = decision.get("bullish_probability", 50)
                 parsed["bearish_probability"] = decision.get("bearish_probability", 50)
-                parsed["preferred_side"]      = decision.get("preferred_side", "NONE")
-                parsed["forecast"]            = decision.get("forecast", "Neutral")
-                parsed["risk"]                = decision.get("risk", parsed.get("risk", "Medium"))
-                parsed["disclaimer"]          = "Informational analysis only — not investment advice."
+                parsed["preferred_side"] = decision.get("preferred_side", "NONE")
+                parsed["forecast"] = decision.get("forecast", "Neutral")
+                parsed["risk"] = decision.get("risk", parsed.get("risk", "Medium"))
+                parsed["disclaimer"] = "Informational analysis only — not investment advice."
 
-                # timeframe_trend: previously the AI was asked to invent a
-                # 5min/15min/1hr reading from daily-close data alone (it had
-                # no real intraday candles to look at). Now that real
-                # intraday OHLC is fetched (see MarketAnalyzer._safe_multi_timeframe),
-                # always prefer that ground truth over whatever the AI
-                # guessed — same pattern as overriding market_bias/confidence
-                # with the rule engine's numbers above. Frames neither broker
-                # could fetch are marked "unavailable", not silently
-                # backfilled with the AI's guess.
                 multi_tf = market_data.get("multi_timeframe", {})
                 if multi_tf:
                     parsed["timeframe_trend"] = {
                         label: multi_tf.get(label, {}).get("trend", "unavailable")
                         for label in ("5min", "15min", "1hr")
                     }
-                _real_tf_sources = ("angel_one_intraday", "zerodha_intraday")
-                _tf_source = next(
-                    (multi_tf.get(l, {}).get("data_source") for l in ("5min", "15min", "1hr")
-                     if multi_tf.get(l, {}).get("data_source") in _real_tf_sources),
+                real_tf_sources = ("angel_one_intraday", "zerodha_intraday")
+                tf_source = next(
+                    (multi_tf.get(label, {}).get("data_source")
+                     for label in ("5min", "15min", "1hr")
+                     if multi_tf.get(label, {}).get("data_source") in real_tf_sources),
                     None,
                 )
-                parsed["timeframe_data_source"] = _tf_source or "unavailable"
+                parsed["timeframe_data_source"] = tf_source or "unavailable"
 
                 try:
                     AIAnalysisResponse(
@@ -136,15 +203,30 @@ class AIEngine:
                         confidence=parsed["confidence"],
                     )
                 except ValidationError as ve:
-                    logger.warning(f"Schema validation warning: {ve}")
+                    logger.warning("AI response schema validation warning (%s)", type(ve).__name__)
 
-                logger.info(f"AI provider {provider} succeeded")
+                latency_ms = (time.perf_counter() - started) * 1000
+                await self._record_provider_event(
+                    provider, "success", latency_ms, attempt_number=attempt_number
+                )
+                logger.info("AI provider %s succeeded", provider)
                 return parsed
-            except Exception as e:
-                logger.warning(f"AI provider {provider} failed: {e}")
-                errors[provider] = str(e)
+            except Exception as exc:
+                latency_ms = (time.perf_counter() - started) * 1000
+                category = self._error_category(exc)
+                await self._record_provider_event(
+                    provider, "failure", latency_ms,
+                    error_category=category, attempt_number=attempt_number,
+                )
+                logger.warning(
+                    "AI provider %s failed (category=%s, exception=%s)",
+                    provider, category, type(exc).__name__,
+                )
+                errors[provider] = category
 
-        raise AIProviderError(f"All AI providers failed: {errors}")
+        raise AIProviderError(
+            "All configured AI providers failed; see sanitized provider telemetry"
+        )
 
     async def _call(self, provider: str, prompt: str) -> str:
         if provider == "gemini":
@@ -172,9 +254,9 @@ class AIEngine:
                     return text
                 raise AIProviderError(f"Empty response from {m}")
             except Exception as e:
-                logger.debug(f"Gemini model {m} failed: {e}")
+                logger.debug("Gemini model %s failed (%s)", m, type(e).__name__)
                 last = e
-        raise AIProviderError(f"Gemini failed: {last}")
+        raise AIProviderError("Gemini provider attempts failed")
 
     async def _openai(self, prompt: str) -> str:
         c = AsyncOpenAI(api_key=self.keys["openai"])
@@ -203,6 +285,75 @@ class AIEngine:
         oi_sum = md.get("oi_summary", {})
         chain_valid = bool(md.get("option_chain_valid", False))
         chain_rows = int(md.get("option_chain_rows", 0))
+        chain_quality = md.get("option_chain_quality")
+        if not isinstance(chain_quality, dict) or not chain_quality:
+            pq = md.get("pcr_quality")
+            chain_quality = pq.get("chain_quality") if isinstance(pq, dict) else None
+
+        quality_reported = isinstance(chain_quality, dict) and bool(chain_quality)
+        quality_available = quality_reported and chain_quality.get("available") is True
+        oi_usable = not quality_reported or (
+            quality_available and chain_quality.get("oi_usable") is True
+        )
+        volume_usable = not quality_reported or (
+            quality_available and chain_quality.get("volume_usable") is True
+        )
+        qstatus = (
+            (chain_quality.get("status") or "limited")
+            if quality_reported else "not reported"
+        )
+
+        def _coverage(key):
+            value = chain_quality.get(key) if quality_reported else None
+            return f"{value:.1f}%" if isinstance(value, (int, float)) else "not reported"
+
+        oi_coverage = _coverage("oi_coverage_pct")
+        volume_coverage = _coverage("volume_coverage_pct")
+        oi_reason = (
+            str(chain_quality.get("reason") or "OI quality insufficient")
+            if quality_reported and not oi_usable else "usable or not reported"
+        )
+        volume_reason = (
+            str(chain_quality.get("volume_reason") or "Volume quality insufficient")
+            if quality_reported and not volume_usable else "usable or not reported"
+        )
+
+        quality_rules = []
+        if quality_reported and not oi_usable:
+            quality_rules.append(
+                "OI quality unusable: do not use PCR, Max Pain, OI changes, "
+                "max-OI strikes or writing flags to infer option flow. State "
+                "the limitation. Output pcr=0.000 as an unavailable sentinel."
+            )
+        if quality_reported and not volume_usable:
+            quality_rules.append(
+                "Volume quality unusable: do not claim confirmed call/put "
+                "writing or unusual option activity. Treat writing flags as unavailable."
+            )
+        chain_quality_rules = "\n".join("- " + rule for rule in quality_rules)
+
+        pcr_display = f"{pcr:.3f}" if oi_usable else "UNAVAILABLE (OI quality insufficient)"
+        pcr_for_output = pcr if oi_usable else 0.0
+        max_pain_display = (
+            f"{md.get('max_pain', 0):,.0f}"
+            if oi_usable else "UNAVAILABLE (OI quality insufficient)"
+        )
+        call_writing_display = (
+            oi_sum.get("call_writing_confirmed", False)
+            if oi_usable and volume_usable else "UNAVAILABLE (chain quality guard)"
+        )
+        put_writing_display = (
+            oi_sum.get("put_writing_confirmed", False)
+            if oi_usable and volume_usable else "UNAVAILABLE (chain quality guard)"
+        )
+        ce_max_oi_display = (
+            f"{oi_sum.get('ce_max_oi_strike', 0):,.0f}"
+            if oi_usable else "UNAVAILABLE (OI quality insufficient)"
+        )
+        pe_max_oi_display = (
+            f"{oi_sum.get('pe_max_oi_strike', 0):,.0f}"
+            if oi_usable else "UNAVAILABLE (OI quality insufficient)"
+        )
         rule_reasons = "\n".join(decision.get("reasons", [])[:10])
 
         multi_tf = md.get("multi_timeframe", {}) or {}
@@ -227,6 +378,7 @@ CRITICAL DATA RULES:
 - If option-chain quality is invalid or incomplete, do NOT invent PCR/OI/Max Pain/option-flow conclusions.
 - If the rule engine preferred_side is NONE, preserve NONE and explain why; do not upgrade it to CALL/PUT.
 - Max OI alone is not writing. Require OI increase + option-price weakness + volume before calling writing.
+{chain_quality_rules}
 - Treat VIX as volatility/risk, not as directional evidence.
 
 A rule-based engine already scored {md.get('symbol','NIFTY')} and gave:
@@ -235,7 +387,8 @@ RULE ENGINE RESULT:
 - Market Bias: {decision.get('market_bias','Sideways')} (Bullish {decision.get('bullish_probability',50)}% / Bearish {decision.get('bearish_probability',50)}%)
 - Preferred Side: {decision.get('preferred_side','NONE')}
 - Bull Score: {decision.get('bull_score',0)} | Bear Score: {decision.get('bear_score',0)}
-- Confidence: {decision.get('confidence',50)}%
+- Signal Strength: {decision.get('confidence',50)}/100 (rule-engine score; not a win probability)
+- Wording rule: say 'Signal Strength N/100'; do not describe it as 'confidence N%' or as probability of success.
 - Forecast: {decision.get('forecast','Neutral')}
 - Risk: {decision.get('risk','Medium')}
 
@@ -244,17 +397,19 @@ TOP RULE SIGNALS:
 
 MARKET DATA (DAILY, from historical closes):
 - Spot: {spot.get('price',0):,.0f} | Change: {spot.get('change_percent',0):.2f}%
-- PCR: {pcr:.3f} | Max Pain: {md.get('max_pain',0):,.0f}
+- PCR: {pcr_display} | Max Pain: {max_pain_display}
 - India VIX: {vix:.2f} (volatility measure — NOT directional, do not use it to call a side)
 - RSI: {md.get('rsi',50):.1f} | MACD: {md.get('macd',{}).get('macd',0):.1f}
 - EMA20: {tech.get('ema20',0):,.0f} | EMA50: {tech.get('ema50',0):,.0f}
 - ADX: {tech.get('adx',0):.1f} | Supertrend: {tech.get('supertrend','N/A')}
-- Option-chain quality: valid={chain_valid}, valid_rows={chain_rows}
-- Confirmed Call Writing: {oi_sum.get('call_writing_confirmed', False)}
-- Confirmed Put Writing: {oi_sum.get('put_writing_confirmed', False)}
+- Option-chain quality: valid={chain_valid}, valid_rows={chain_rows}, status={qstatus}
+- OI quality: usable={oi_usable}, positive OI coverage={oi_coverage}; reason={oi_reason}
+- Volume quality: usable={volume_usable}, positive volume coverage={volume_coverage}; reason={volume_reason}
+- Confirmed Call Writing: {call_writing_display}
+- Confirmed Put Writing: {put_writing_display}
 - ATM IV: {oi_sum.get('atm_iv',0):.1f}%
-- CE Max OI Strike: {oi_sum.get('ce_max_oi_strike',0):,.0f}
-- PE Max OI Strike: {oi_sum.get('pe_max_oi_strike',0):,.0f}
+- CE Max OI Strike: {ce_max_oi_display}
+- PE Max OI Strike: {pe_max_oi_display}
 - Support: {sr.get('support',[])} | Resistance: {sr.get('resistance',[])}
 - Market Open: {spot.get('market_open',False)}
 
@@ -277,7 +432,7 @@ Output EXACTLY this JSON:
   "resistance": [<float>,<float>],
   "risk": "<Low|Medium|High>",
   "vix": {vix:.2f},
-  "pcr": {pcr:.3f}
+  "pcr": {pcr_for_output:.3f}
 }}"""
 
     def _parse(self, text: str) -> Dict:

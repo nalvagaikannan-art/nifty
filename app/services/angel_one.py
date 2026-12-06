@@ -19,10 +19,11 @@ import asyncio
 from contextvars import ContextVar
 import json
 import logging
+import math
 import random
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Optional, Dict, List
@@ -33,6 +34,23 @@ from app.services.options_greeks import implied_volatility_from_price
 from app.utils.helpers import days_to_expiry
 
 logger = logging.getLogger(__name__)
+
+
+def _optional_quote_float(quote: Dict, *keys: str) -> Optional[float]:
+    """Return a broker quote value without converting missing/invalid data to zero."""
+    if not isinstance(quote, dict):
+        return None
+    for key in keys:
+        value = quote.get(key)
+        if value is None or value == "":
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            return number
+    return None
 
 
 def _normalize_expiry(e: str) -> str:
@@ -64,6 +82,50 @@ def _normalize_expiry(e: str) -> str:
         except ValueError:
             continue
     return e  # unparseable — return as-is
+
+
+def _valid_option_expiries(expiries: List[str]) -> List[str]:
+    """Keep current/future contracts using the exchange's IST calendar date."""
+    today = now_ist().date()
+    valid = []
+    for expiry in expiries:
+        try:
+            normalized = _normalize_expiry(expiry)
+            if normalized and date.fromisoformat(normalized) >= today:
+                valid.append(expiry)
+        except (TypeError, ValueError):
+            logger.debug("Angel One: unable to parse option expiry %r", expiry)
+    return valid
+
+
+def _verified_nse_fno_stock_symbols(instruments: List[Dict]) -> List[str]:
+    """Return F&O underlyings that also have one broker-master NSE cash EQ token.
+
+    Derivative-only/test rows are not selectable cash-market underlyings.
+    Requiring the matching cash EQ instrument also mirrors the stock scanner's
+    existing token-resolution requirement without hard-coding test symbol names.
+    """
+    index_names = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
+    derivative_names = {
+        str(row.get("name") or "").strip().upper()
+        for row in instruments
+        if isinstance(row, dict)
+        and row.get("exch_seg") == "NFO"
+        and row.get("instrumenttype") in ("OPTSTK", "FUTSTK")
+        and str(row.get("name") or "").strip().upper() not in index_names
+        # Exclude synthetic broker/test fixtures even if a matching cash row
+        # is accidentally present in the instrument master.
+        and not str(row.get("name") or "").strip().upper().endswith("NSETEST")
+    }
+    cash_names = {
+        str(row.get("symbol") or "").strip().upper()[:-3]
+        for row in instruments
+        if isinstance(row, dict)
+        and row.get("exch_seg") == "NSE"
+        and str(row.get("symbol") or "").strip().upper().endswith("-EQ")
+        and str(row.get("token") or "").strip()
+    }
+    return sorted(derivative_names & cash_names)
 
 
 class AngelOneError(Exception):
@@ -141,7 +203,17 @@ class AngelOneSession:
         # Rate limiter shared by every SmartAPI call this session makes —
         # see _MIN_CALL_INTERVAL comment above for why this exists.
         self._rate_lock = asyncio.Lock()
+        # Serialize complete SmartAPI SDK transactions, not just request starts.
+        # Keep priority ordering until the SDK actually starts: a background
+        # task that already reserved a _throttle() slot must not block a later
+        # foreground request while both wait for the broker I/O gate.
+        self._broker_io_condition = asyncio.Condition()
+        self._broker_io_waiters: dict[int, tuple[int, str]] = {}
+        self._broker_io_seq: int = 0
+        self._broker_io_active: bool = False
         self._last_call_ts: float = 0.0
+        # Timestamp the actual SDK invocation, not only its queued reservation.
+        self._last_sdk_call_start_ts: float = 0.0
 
         # Waiting broker calls are ordered by priority, then FIFO.
         # The actual SmartAPI call is still performed outside this gate.
@@ -160,14 +232,18 @@ class AngelOneSession:
         # see _last_call_ts and think they're clear.
         self._rate_limit_cooldown_until: float = 0.0
 
-        # HISTORICAL_API_SERIALIZATION_20260924
-        # getCandleData has its own broker-side rate limit. The global
-        # _throttle() spaces call START times but deliberately releases its
-        # gate before the blocking SDK request finishes. Therefore two
-        # historical requests can still be in-flight simultaneously.
-        # Serialize only historical SDK calls; keep other SmartAPI paths
-        # independent.
+        # Keep the historical endpoint's dedicated lock as an additional
+        # guard for its broker-specific serialization requirement. The
+        # broker-wide I/O lock above also serializes it against other SDK paths.
         self._historical_api_lock = asyncio.Lock()
+        # MCX widgets can be open on multiple pages. Coalesce identical broker
+        # requests and reuse short-lived data instead of exhausting SmartAPI.
+        self._mcx_quote_cache: dict[str, tuple[float, Dict]] = {}
+        self._mcx_quote_lock = asyncio.Lock()
+        # Coalesce forced NSE F&O scans across all browser tabs in this process.
+        self._fno_stock_scan_lock = asyncio.Lock()
+        self._mcx_candle_cache: dict[tuple, tuple[float, List[Dict]]] = {}
+        self._mcx_candle_lock = asyncio.Lock()
 
     async def _throttle(
         self,
@@ -261,6 +337,70 @@ class AngelOneSession:
                     len(self._priority_waiters),
                 )
 
+    async def _run_sdk_call(self, method_name, *args, **kwargs):
+        """Run one blocking SmartAPI request through a priority-aware I/O gate.
+
+        Priority is enforced until the SDK invocation begins, not merely while
+        reserving a _throttle() slot. The gate also serializes complete SDK
+        transactions and rechecks actual-start spacing plus shared cooldown.
+        """
+        priority = get_angel_call_priority()
+        rank = {
+            ANGEL_PRIORITY_HIGH: 0,
+            ANGEL_PRIORITY_NORMAL: 1,
+            ANGEL_PRIORITY_BACKGROUND: 2,
+        }.get(priority)
+        if rank is None:
+            raise ValueError(f"Unknown Angel One broker-call priority: {priority}")
+
+        async with self._broker_io_condition:
+            self._broker_io_seq += 1
+            seq = self._broker_io_seq
+            self._broker_io_waiters[seq] = (rank, priority)
+            try:
+                while True:
+                    best_seq = min(
+                        self._broker_io_waiters,
+                        key=lambda item: (
+                            self._broker_io_waiters[item][0],
+                            item,
+                        ),
+                    )
+                    interval_wait = max(
+                        0.0,
+                        _MIN_CALL_INTERVAL
+                        - (time.monotonic() - self._last_sdk_call_start_ts),
+                    )
+                    cooldown_wait = max(
+                        0.0,
+                        self._rate_limit_cooldown_until - time.time(),
+                    )
+                    wait = max(interval_wait, cooldown_wait)
+                    if best_seq == seq and not self._broker_io_active and wait <= 0:
+                        self._broker_io_waiters.pop(seq, None)
+                        self._broker_io_active = True
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            self._broker_io_condition.wait(),
+                            timeout=max(wait, 0.05),
+                        )
+                    except asyncio.TimeoutError:
+                        pass
+            except BaseException:
+                self._broker_io_waiters.pop(seq, None)
+                self._broker_io_condition.notify_all()
+                raise
+
+        try:
+            method = getattr(self._obj, method_name)
+            self._last_sdk_call_start_ts = time.monotonic()
+            return await asyncio.to_thread(method, *args, **kwargs)
+        finally:
+            async with self._broker_io_condition:
+                self._broker_io_active = False
+                self._broker_io_condition.notify_all()
+
     @property
     def is_configured(self) -> bool:
         return bool(
@@ -307,9 +447,11 @@ class AngelOneSession:
             self._obj = SmartConnect(api_key=settings.angel_api_key)
             totp = self._get_totp()
 
-            # generateSession() is blocking; keep it off the event loop.
-            data = await asyncio.to_thread(
-                self._obj.generateSession,
+            # Authentication calls share the same broker-wide limiter as
+            # market-data calls; login must not bypass SmartAPI account quotas.
+            await self._throttle(call_name="generateSession")
+            data = await self._run_sdk_call(
+                "generateSession",
                 settings.angel_client_id,
                 settings.angel_password,
                 totp,
@@ -324,7 +466,8 @@ class AngelOneSession:
         tokens = data.get("data", {})
         self._auth_token = tokens.get("jwtToken") or tokens.get("accessToken")
         self._refresh_token = tokens.get("refreshToken")
-        self._feed_token = await asyncio.to_thread(self._obj.getfeedToken)
+        await self._throttle(call_name="getfeedToken")
+        self._feed_token = await self._run_sdk_call("getfeedToken")
         self._logged_in = True
         self._login_ts = time.time()
 
@@ -352,9 +495,10 @@ class AngelOneSession:
             if not self._logged_in or not self._obj:
                 return {"status": "not_logged_in"}
             try:
-                # FIX (event-loop block): run in a thread, same as login.
-                resp = await asyncio.to_thread(
-                    self._obj.terminateSession, settings.angel_client_id
+                # Logout also consumes the account-wide SmartAPI quota.
+                await self._throttle(call_name="terminateSession")
+                resp = await self._run_sdk_call(
+                    "terminateSession", settings.angel_client_id
                 )
                 logger.info("Angel One logout successful")
             except Exception as e:
@@ -460,21 +604,511 @@ class AngelOneSession:
         "SENSEX": "BFO",
     }
 
-    async def get_ltp(self, symbol: str) -> Dict:
-        """Live LTP fetch — Angel One SmartAPI with one invalid-token recovery."""
-        await self.ensure_session()
-        info = self.SYMBOL_TOKENS.get(symbol.upper())
-        if not info:
-            raise AngelOneError(f"Unknown symbol: {symbol}")
+    @staticmethod
+    def _is_rate_limit_error(value) -> bool:
+        """Recognize Angel One rate-limit errors across SDK and JSON paths."""
+        text = str(value).lower()
+        return any(marker in text for marker in (
+            "ab1021",
+            "too many requests",
+            "rate limit",
+            "access rate",
+            "exceeding access rate",
+            "access denied",
+        ))
 
-        symbol_upper = symbol.upper()
+    def _record_rate_limit(self, call_name: str) -> None:
+        """Apply a shared cooldown so concurrent requests respect broker limits."""
+        self._rate_limit_cooldown_until = max(
+            self._rate_limit_cooldown_until,
+            time.time() + 8.0,
+        )
+        logger.warning(
+            "Angel One rate limit hit for %s ? shared 8s cooldown",
+            call_name,
+        )
+
+    async def get_fno_stock_symbols(self) -> List[str]:
+        """Return NSE F&O stocks with a matching broker-master cash EQ token."""
+        await self.ensure_session()
+        await self._ensure_instruments()
+        return _verified_nse_fno_stock_symbols(self._instruments or [])
+
+    async def get_fno_stock_market_scan(self, cache_ttl: float = 45.0) -> Dict:
+        """Share one in-flight F&O scan across all callers, including force-refresh tabs."""
+        observed_cache_ts = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
+        async with self._fno_stock_scan_lock:
+            now_mono = time.monotonic()
+            cached = getattr(self, "_fno_stock_scan_cache", None)
+            cached_at = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
+            # A caller that waited while another request refreshed the scan
+            # reuses that new result even when it explicitly bypassed the TTL.
+            completed_while_waiting = cached_at > observed_cache_ts
+            within_ttl = now_mono - cached_at < max(0.0, cache_ttl)
+            if isinstance(cached, dict) and (completed_while_waiting or within_ttl):
+                return {**cached, "cache_hit": True, "coalesced": completed_while_waiting}
+            return await self._fetch_fno_stock_market_scan()
+
+    async def _fetch_fno_stock_market_scan(self) -> Dict:
+        """Batch-scan NSE F&O cash EQ quotes; no per-symbol LTP fan-out.
+
+        Uses the verified instrument master and Angel FULL quote endpoint in
+        batches of at most 50. The result is a market-move shortlist only:
+        it deliberately does not claim relative volume, news, fundamentals,
+        or an options entry recommendation.
+        """
+        await self.ensure_session()
+        await self._ensure_instruments()
+        index_names = set(self.NFO_SYMBOL_MAP.values())
+        fno_names = {
+            str(row.get("name") or "").strip().upper()
+            for row in (self._instruments or [])
+            if isinstance(row, dict)
+            and row.get("exch_seg") == "NFO"
+            and row.get("instrumenttype") in ("OPTSTK", "FUTSTK")
+            and str(row.get("name") or "").strip().upper() not in index_names
+        }
+        cash_by_symbol: Dict[str, str] = {}
+        ambiguous = set()
+        for row in (self._instruments or []):
+            if not isinstance(row, dict) or row.get("exch_seg") != "NSE":
+                continue
+            tradingsymbol = str(row.get("symbol") or "").strip().upper()
+            if not tradingsymbol.endswith("-EQ"):
+                continue
+            name = tradingsymbol[:-3]
+            token = str(row.get("token") or "").strip()
+            if name not in fno_names or not token:
+                continue
+            if name in cash_by_symbol:
+                ambiguous.add(name)
+            else:
+                cash_by_symbol[name] = token
+        for name in ambiguous:
+            cash_by_symbol.pop(name, None)
+
+        instruments = [
+            {"symbol": symbol, "token": cash_by_symbol[symbol]}
+            for symbol in sorted(fno_names)
+            if symbol in cash_by_symbol
+        ]
+        if not instruments:
+            raise AngelOneError("No unambiguous NSE cash EQ tokens found for F&O stocks")
+        if not hasattr(self._obj, "getMarketData"):
+            raise AngelOneError("Angel One SDK getMarketData is unavailable; stock scan cannot run")
+
+        quote_by_token: Dict[str, Dict] = {}
+        for offset in range(0, len(instruments), 50):
+            batch = instruments[offset:offset + 50]
+            call_name = f"fno_stock_scan:batch{offset // 50 + 1}"
+            await self._throttle(call_name=call_name)
+            failed_obj = self._obj
+            try:
+                body = await self._run_sdk_call(
+                    "getMarketData",
+                    mode="FULL",
+                    exchangeTokens={"NSE": [item["token"] for item in batch]},
+                )
+            except Exception as exc:
+                if self._is_rate_limit_error(exc):
+                    self._record_rate_limit(call_name)
+                    raise AngelOneError(f"Angel One rate limit during F&O stock scan: {exc}")
+                if self._is_invalid_token(exc) and await self._recover_invalid_token(failed_obj=failed_obj):
+                    await self._throttle(call_name=call_name + ":retry")
+                    try:
+                        body = await self._run_sdk_call(
+                    "getMarketData",
+                            mode="FULL",
+                            exchangeTokens={"NSE": [item["token"] for item in batch]},
+                        )
+                    except Exception as retry_exc:
+                        if self._is_rate_limit_error(retry_exc):
+                            self._record_rate_limit(call_name + ":retry")
+                        raise AngelOneError(f"Angel One F&O stock scan retry failed: {retry_exc}")
+                else:
+                    raise AngelOneError(f"Angel One F&O stock scan failed: {exc}")
+
+            if not isinstance(body, dict) or body.get("status") is False:
+                error_text = (body or {}).get("errorcode") or (body or {}).get("message") or "Invalid quote response"
+                if self._is_rate_limit_error(error_text):
+                    self._record_rate_limit(call_name)
+                raise AngelOneError(f"Angel One F&O stock scan response error: {error_text}")
+            data_block = body.get("data")
+            fetched = data_block.get("fetched", []) if isinstance(data_block, dict) else data_block
+            if not isinstance(fetched, list):
+                raise AngelOneError("Unexpected Angel One F&O stock scan quote response")
+            for quote in fetched:
+                if not isinstance(quote, dict):
+                    continue
+                token = str(quote.get("symbolToken") or quote.get("symboltoken") or "").strip()
+                if token:
+                    quote_by_token[token] = quote
+
+        observed_at = now_ist().isoformat()
+        rows = []
+        for item in instruments:
+            quote = quote_by_token.get(item["token"])
+            if not quote:
+                rows.append({"symbol": item["symbol"], "available": False, "reason": "quote_missing"})
+                continue
+            ltp = safe_float(quote.get("ltp"))
+            close = safe_float(quote.get("close"))
+            if ltp <= 0 or close <= 0:
+                rows.append({"symbol": item["symbol"], "available": False, "reason": "invalid_ltp_or_close"})
+                continue
+            rows.append({
+                "symbol": item["symbol"],
+                "available": True,
+                "ltp": ltp,
+                "open": safe_float(quote.get("open")),
+                "high": safe_float(quote.get("high")),
+                "low": safe_float(quote.get("low")),
+                "close": close,
+                "change": round(ltp - close, 2),
+                "change_percent": round((ltp - close) / close * 100.0, 2),
+                # Optional broker fields stay null when absent; zero would
+                # falsely imply a confirmed zero-volume/zero-depth observation.
+                "trade_volume": _optional_quote_float(quote, "tradeVolume", "volume"),
+                "total_buy_quantity": _optional_quote_float(quote, "totalBuyQuan"),
+                "total_sell_quantity": _optional_quote_float(quote, "totalSellQuan"),
+                "source": "angel_one_marketdata_full",
+                "observed_at": observed_at,
+            })
+        rows.sort(key=lambda row: row.get("change_percent", 0.0), reverse=True)
+        result = {
+            "available": True,
+            "source": "angel_one_marketdata_full",
+            "observed_at": observed_at,
+            "universe_count": len(fno_names),
+            "cash_token_count": len(instruments),
+            "quoted_count": sum(1 for row in rows if row.get("available")),
+            "missing_count": sum(1 for row in rows if not row.get("available")),
+            "batch_size": 50,
+            "rows": rows,
+            "cache_hit": False,
+        }
+        self._fno_stock_scan_cache = result
+        self._fno_stock_scan_cache_ts = time.monotonic()
+        return result
+
+    async def _resolve_cash_instrument(self, symbol: str) -> Optional[Dict]:
+        """Resolve an NSE F&O stock's cash EQ instrument without broker quotes."""
+        sym = str(symbol or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&_-]{1,30}", sym):
+            return None
+        await self._ensure_instruments()
+        target = f"{sym}-EQ"
+        rows = [
+            row for row in (self._instruments or [])
+            if isinstance(row, dict)
+            and row.get("exch_seg") == "NSE"
+            and str(row.get("symbol") or "").strip().upper() == target
+            and str(row.get("token") or "").strip()
+        ]
+        if len(rows) != 1:
+            if len(rows) > 1:
+                logger.warning("Ambiguous NSE cash token for %s; refusing resolution", sym)
+            return None
+        row = rows[0]
+        return {"exchange": "NSE", "token": str(row["token"]).strip(),
+                "tradingsymbol": target, "name": sym}
+
+    # Exact underlying names are discovered from the daily Angel One MCX
+    # instrument master. These aliases are conveniences only; Mini/Micro
+    # contracts remain distinct names (GOLDM != GOLD, SILVERM != SILVER).
+    MCX_STANDARD_COMMODITIES = {
+        "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATURALGASMINI",
+        "GOLD", "GOLDM", "GOLDPETAL", "GOLDGUINEA", "GOLDTEN",
+        "SILVER", "SILVERM", "SILVERMIC", "SILVER100",
+        "COPPER", "NICKEL", "ALUMINIUM", "ALUMINI", "ZINC",
+        "LEAD", "LEADMINI",
+    }
+    MCX_PILOT_SYMBOLS = {"GOLDPETAL": "GOLDPETAL31DEC26FUT"}
+
+    @staticmethod
+    def _mcx_expiry(row):
+        raw = str(row.get("expiry") or "").strip()
+        for fmt in ("%d%b%Y", "%d-%b-%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(raw, fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    @classmethod
+    def _mcx_contract_row(cls, row, key):
+        if not isinstance(row, dict) or row.get("exch_seg") != "MCX" or row.get("instrumenttype") != "FUTCOM":
+            return None
+        name = str(row.get("name") or "").strip().upper()
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if key == "GOLDPETAL":
+            if symbol != cls.MCX_PILOT_SYMBOLS[key]:
+                return None
+        elif name != key or not re.fullmatch(r"[A-Z0-9]+", key):
+            return None
+        expiry = cls._mcx_expiry(row)
+        token = str(row.get("token") or "").strip()
+        try:
+            tick_size = float(row.get("tick_size") or 0) / 100.0
+            lot_size = int(float(row.get("lotsize") or 0))
+        except (TypeError, ValueError):
+            return None
+        if not expiry or not token or not symbol or tick_size <= 0 or lot_size <= 0:
+            return None
+        if not symbol.endswith("FUT"):
+            return None
+        return {"exchange": "MCX", "token": token, "name": name or key,
+                "tradingsymbol": symbol, "expiry": expiry.isoformat(),
+                "tick_size": tick_size, "lot_size": lot_size, "instrumenttype": "FUTCOM"}
+
+    async def _resolve_mcx_futures_token(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
+        """Resolve an exact-name MCX FUTCOM contract; GOLDPETAL remains expiry-pinned."""
+        key = str(commodity or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]{2,24}", key):
+            return None
+        await self.ensure_session()
+        await self._ensure_instruments()
+        today = now_ist().date()
+        contracts = []
+        for row in (self._instruments or []):
+            item = self._mcx_contract_row(row, key)
+            if item and date.fromisoformat(item["expiry"]) >= today:
+                contracts.append(item)
+        if key == "GOLDPETAL":
+            contracts = [c for c in contracts if c["tradingsymbol"] == self.MCX_PILOT_SYMBOLS[key]]
+        if tradingsymbol:
+            wanted = str(tradingsymbol).strip().upper()
+            contracts = [c for c in contracts if c["tradingsymbol"] == wanted]
+        if not contracts:
+            return None
+        contracts.sort(key=lambda item: (item["expiry"], item["tradingsymbol"]))
+        return contracts[0]
+
+    async def get_mcx_futures_contracts(self, commodity: str = "GOLDPETAL") -> List[Dict]:
+        """Return verified active MCX FUTCOM contracts for an exact commodity."""
+        key = str(commodity or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]{2,24}", key):
+            return []
+        await self.ensure_session()
+        await self._ensure_instruments()
+        today = now_ist().date()
+        found = {}
+        for row in (self._instruments or []):
+            item = self._mcx_contract_row(row, key)
+            if not item or date.fromisoformat(item["expiry"]) < today:
+                continue
+            found[item["token"]] = item
+        if key == "GOLDPETAL":
+            found = {token: item for token, item in found.items()
+                     if item["tradingsymbol"] == self.MCX_PILOT_SYMBOLS[key]}
+        return sorted(found.values(), key=lambda item: (item["expiry"], item["tradingsymbol"]))
+
+    async def get_mcx_commodity_catalog(self) -> Dict:
+        """Discover exact MCX commodity names and available FUTCOM/OPTFUT rows."""
+        await self.ensure_session()
+        await self._ensure_instruments()
+        today = now_ist().date()
+        catalog = {}
+        for row in (self._instruments or []):
+            if not isinstance(row, dict) or row.get("exch_seg") != "MCX":
+                continue
+            kind = str(row.get("instrumenttype") or "").upper()
+            if kind not in ("FUTCOM", "OPTFUT"):
+                continue
+            name = str(row.get("name") or "").strip().upper()
+            expiry = self._mcx_expiry(row)
+            token = str(row.get("token") or "").strip()
+            symbol = str(row.get("symbol") or "").strip().upper()
+            if not name or not expiry or expiry < today or not token or not symbol:
+                continue
+            item = catalog.setdefault(name, {
+                "commodity": name, "exchange": "MCX",
+                "futures_contracts": 0, "options_contracts": 0,
+                "option_types": set(), "expiries": set(),
+            })
+            if kind == "FUTCOM" and symbol.endswith("FUT"):
+                item["futures_contracts"] += 1
+            elif kind == "OPTFUT" and (symbol.endswith("CE") or symbol.endswith("PE")):
+                item["options_contracts"] += 1
+                item["option_types"].add("CE" if symbol.endswith("CE") else "PE")
+            item["expiries"].add(expiry.isoformat())
+        result = []
+        for name, item in sorted(catalog.items()):
+            if not item["futures_contracts"] and not item["options_contracts"]:
+                continue
+            item["option_types"] = sorted(item["option_types"])
+            item["expiries"] = sorted(item["expiries"])
+            item["options_available"] = item["options_contracts"] > 0 and len(item["option_types"]) == 2
+            result.append(item)
+        return {"exchange": "MCX", "source": "angel_one_instrument_master",
+                "available": bool(result), "commodities": result}
+
+    async def get_mcx_futures_ltp(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
+        """Fetch Angel One MCX LTP with a short per-contract cache."""
+        info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
+        if not info:
+            return None
+        cache_key = info["token"]
+        async with self._mcx_quote_lock:
+            cached = self._mcx_quote_cache.get(cache_key)
+            if cached and time.time() - cached[0] < 15.0:
+                return dict(cached[1])
+            await self.ensure_session()
+            await self._throttle(call_name=f"mcx_ltp:{info['tradingsymbol']}")
+            try:
+                body = await self._run_sdk_call(
+                    "ltpData", "MCX", info["tradingsymbol"], info["token"]
+                )
+            except Exception as exc:
+                logger.warning("Angel One MCX LTP unavailable for %s: %s", info["tradingsymbol"], exc)
+                return None
+            data = body.get("data") if isinstance(body, dict) else None
+            ltp = safe_float(data.get("ltp")) if isinstance(data, dict) else 0.0
+            if ltp <= 0:
+                return None
+            result = {
+                **info, "ltp": ltp, "source": "angel_one_mcx_ltp",
+                "observed_at": now_ist().isoformat(), "exchange_timestamp": None,
+            }
+            self._mcx_quote_cache[cache_key] = (time.time(), result)
+            return dict(result)
+
+    async def probe_mcx_optfut_quotes(self, commodity: str = "GOLD") -> Dict:
+        """Temporary QA-only read probe: at most one CE/PE pair in one FULL quote call."""
+        from app.services.mcx_optfut_contracts import resolve_mcx_optfut_contracts
+
+        key = str(commodity or "").strip().upper()
+        await self.ensure_session()
+        await self._ensure_instruments()
+        contracts = resolve_mcx_optfut_contracts(
+            self._instruments or [], key, today=now_ist().date()
+        )
+        if not contracts:
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "reason": "No verified active MCX OPTFUT contracts"}
+
+        expiry = contracts[0]["expiry"]
+        same_expiry = [item for item in contracts if item["expiry"] == expiry]
+        by_strike = {}
+        for item in same_expiry:
+            by_strike.setdefault(item["strike"], {})[item["option_type"]] = item
+        pairs = [(strike, pair) for strike, pair in by_strike.items()
+                 if "CE" in pair and "PE" in pair]
+        if not pairs:
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "reason": "No same-expiry CE/PE pair in verified master"}
+        pairs.sort(key=lambda entry: entry[0])
+        strike, pair = pairs[len(pairs) // 2]
+        selected = [pair["CE"], pair["PE"]]
+        tokens = [str(item["token"]) for item in selected]
+
+        await self._throttle(call_name=f"mcx_optfut_probe:{key}")
+        if not hasattr(self._obj, "getMarketData"):
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "reason": "Angel One SDK getMarketData is unavailable"}
+        body = await self._run_sdk_call(
+            "getMarketData", mode="FULL", exchangeTokens={"MCX": tokens}
+        )
+        if not isinstance(body, dict):
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "reason": "Unexpected broker response type"}
+        if body.get("status") is False:
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "broker_status": False,
+                    "broker_error_code": str(body.get("errorcode") or "")[:40],
+                    "broker_message": str(body.get("message") or "")[:120]}
+        data = body.get("data")
+        fetched = data.get("fetched", []) if isinstance(data, dict) else data
+        if not isinstance(fetched, list):
+            return {"available": False, "exchange": "MCX", "commodity": key,
+                    "reason": "Unexpected FULL quote data shape",
+                    "data_type": type(data).__name__}
+        quotes = {}
+        for item in fetched:
+            if isinstance(item, dict):
+                token = str(item.get("symbolToken") or item.get("symboltoken") or "")
+                if token in tokens:
+                    quotes[token] = item
+        safe_fields = (
+            "ltp", "open", "high", "low", "close", "avgPrice",
+            "exchTradeTime", "exchFeedTime", "tradeTime",
+            "opnInterest", "totBuyQuan", "totSellQuan",
+        )
+        rows = []
+        for contract in selected:
+            raw = quotes.get(str(contract["token"]))
+            quote = {name: raw.get(name) for name in safe_fields if name in raw} if raw else {}
+            rows.append({
+                "tradingsymbol": contract["tradingsymbol"],
+                "token": contract["token"],
+                "expiry": contract["expiry"],
+                "strike": contract["strike"],
+                "option_type": contract["option_type"],
+                "lot_size": contract["lot_size"],
+                "master_tick_size": contract["tick_size"],
+                "quote_received": bool(raw),
+                "quote_fields": sorted(raw.keys()) if raw else [],
+                "quote": quote,
+            })
+        return {
+            "available": any(row["quote_received"] for row in rows),
+            "exchange": "MCX", "commodity": key,
+            "source": "angel_one_getMarketData_FULL",
+            "mode": "READ_ONLY_QUOTE_PROBE",
+            "request_count": 1, "requested_token_count": len(tokens),
+            "expiry": expiry, "paired_strike": strike,
+            "observed_at": now_ist().isoformat(),
+            "quotes": rows,
+            "unfetched_count": len(data.get("unfetched", []))
+                if isinstance(data, dict) and isinstance(data.get("unfetched"), list) else None,
+            "order_api_called": False,
+        }
+
+    async def get_mcx_futures_candle_data(
+        self, commodity: str = "GOLDPETAL", interval: str = "FIVE_MINUTE",
+        from_date: str = "", to_date: str = "", tradingsymbol: Optional[str] = None,
+    ) -> List[Dict]:
+        """Fetch MCX FUTCOM candles only, with bounded history and short caching."""
+        info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
+        if not info:
+            raise AngelOneError(f"No active MCX FUTCOM contract found for {commodity}")
+        current_ist = now_ist()
+        if not from_date:
+            from_date = (current_ist - timedelta(days=7)).strftime("%Y-%m-%d 00:00")
+        if not to_date:
+            to_date = current_ist.strftime("%Y-%m-%d %H:%M")
+        cache_key = (info["token"], interval.upper(), from_date, to_date)
+        async with self._mcx_candle_lock:
+            cached = self._mcx_candle_cache.get(cache_key)
+            if cached and time.time() - cached[0] < 60.0:
+                return [dict(row) for row in cached[1]]
+            candles = await self._fetch_candles(
+                "MCX", info["token"], interval, from_date, to_date,
+                label=f"{info['tradingsymbol']} MCX", fail_fast_rate_limit=True,
+            )
+            safe_rows = [dict(row) for row in candles if isinstance(row, dict)]
+            self._mcx_candle_cache[cache_key] = (time.time(), safe_rows)
+            return [dict(row) for row in safe_rows]
+
+    async def get_ltp(self, symbol: str) -> Dict:
+        """Live LTP for supported indices or NSE F&O stock cash instruments."""
+        await self.ensure_session()
+        symbol_upper = str(symbol or "").strip().upper()
+        info = self.SYMBOL_TOKENS.get(symbol_upper)
+        if info:
+            ltp_symbol = symbol_upper
+        else:
+            info = await self._resolve_cash_instrument(symbol_upper)
+            if not info:
+                raise AngelOneError(f"Unknown or unsupported symbol: {symbol}")
+            ltp_symbol = info["tradingsymbol"]
 
         async def _call_ltp():
             await self._throttle(call_name=f"get_ltp:{symbol_upper}")
-            return await asyncio.to_thread(
-                self._obj.ltpData,
+            return await self._run_sdk_call(
+                    "ltpData",
                 info["exchange"],
-                symbol_upper,
+                ltp_symbol,
                 info["token"],
             )
 
@@ -485,6 +1119,11 @@ class AngelOneSession:
         try:
             data = await _call_ltp()
         except Exception as e:
+            if self._is_rate_limit_error(e):
+                self._record_rate_limit(f"get_ltp:{symbol_upper}")
+                raise AngelOneError(
+                    f"Angel One rate limit for get_ltp:{symbol_upper}"
+                )
             if self._is_invalid_token(e):
                 logger.warning(
                     "Angel One Invalid Token on get_ltp:%s; attempting recovery",
@@ -501,6 +1140,8 @@ class AngelOneSession:
                 try:
                     data = await _call_ltp()
                 except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
                     raise AngelOneError(
                         f"LTP fetch failed after session recovery for "
                         f"{symbol}: {retry_error}"
@@ -513,6 +1154,11 @@ class AngelOneSession:
         # (for example: "Invalid Token").  Never call .get() on a
         # non-dict response.
         if isinstance(data, str):
+            if self._is_rate_limit_error(data):
+                self._record_rate_limit(f"get_ltp:{symbol_upper}")
+                raise AngelOneError(
+                    f"Angel One rate limit for get_ltp:{symbol_upper}"
+                )
             if self._is_invalid_token(data):
                 logger.warning(
                     "Angel One Invalid Token string response on get_ltp:%s; "
@@ -531,12 +1177,19 @@ class AngelOneSession:
                 try:
                     data = await _call_ltp()
                 except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
                     raise AngelOneError(
                         f"LTP fetch failed after session recovery for "
                         f"{symbol}: {retry_error}"
                     )
 
                 if isinstance(data, str):
+                    if self._is_rate_limit_error(data):
+                        self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
+                        raise AngelOneError(
+                            f"Angel One rate limit for get_ltp:{symbol_upper}:retry"
+                        )
                     if self._is_invalid_token(data):
                         raise AngelOneError(
                             f"LTP error after session recovery for "
@@ -561,6 +1214,11 @@ class AngelOneSession:
         if not data or data.get("status") is False or data.get("success") is False:
             message = data.get("message", "Unknown") if data else "No response"
 
+            if self._is_rate_limit_error(data):
+                self._record_rate_limit(f"get_ltp:{symbol_upper}")
+                raise AngelOneError(
+                    f"Angel One rate limit for get_ltp:{symbol_upper}"
+                )
             if self._is_invalid_token(data):
                 logger.warning(
                     "Angel One Invalid Token response on get_ltp:%s; "
@@ -580,12 +1238,24 @@ class AngelOneSession:
                 try:
                     data = await _call_ltp()
                 except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
                     raise AngelOneError(
                         f"LTP fetch failed after session recovery for "
                         f"{symbol}: {retry_error}"
                     )
 
+                if isinstance(data, str) and self._is_rate_limit_error(data):
+                    self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
+                    raise AngelOneError(
+                        f"Angel One rate limit for get_ltp:{symbol_upper}:retry"
+                    )
                 if not data or data.get("status") is False or data.get("success") is False:
+                    if self._is_rate_limit_error(data):
+                        self._record_rate_limit(f"get_ltp:{symbol_upper}:retry")
+                        raise AngelOneError(
+                            f"Angel One rate limit for get_ltp:{symbol_upper}:retry"
+                        )
                     retry_message = (
                         data.get("message", "Unknown")
                         if data
@@ -629,8 +1299,8 @@ class AngelOneSession:
 
         async def _call_vix():
             await self._throttle(call_name="get_india_vix")
-            return await asyncio.to_thread(
-                self._obj.ltpData,
+            return await self._run_sdk_call(
+                    "ltpData",
                 "NSE",
                 "India VIX",
                 self.INDIA_VIX_TOKEN,
@@ -642,6 +1312,9 @@ class AngelOneSession:
         try:
             data = await _call_vix()
         except Exception as e:
+            if self._is_rate_limit_error(e):
+                self._record_rate_limit("get_india_vix")
+                raise AngelOneError(f"Angel One rate limit for India VIX: {e}")
             if self._is_invalid_token(e):
                 logger.warning(
                     "Angel One Invalid Token on get_india_vix; attempting recovery"
@@ -659,6 +1332,8 @@ class AngelOneSession:
                 try:
                     data = await _call_vix()
                 except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit("get_india_vix")
                     raise AngelOneError(
                         "India VIX fetch failed after session recovery: "
                         f"{retry_error}"
@@ -675,6 +1350,9 @@ class AngelOneSession:
                 else "No response"
             )
 
+            if self._is_rate_limit_error(data):
+                self._record_rate_limit("get_india_vix")
+                raise AngelOneError(f"Angel One rate limit for India VIX: {message}")
             if self._is_invalid_token(data):
                 logger.warning(
                     "Angel One Invalid Token response on get_india_vix; "
@@ -693,12 +1371,22 @@ class AngelOneSession:
                 try:
                     data = await _call_vix()
                 except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit("get_india_vix")
                     raise AngelOneError(
                         "India VIX fetch failed after session recovery: "
                         f"{retry_error}"
                     )
 
+                if isinstance(data, str) and self._is_rate_limit_error(data):
+                    self._record_rate_limit("get_india_vix:retry")
+                    raise AngelOneError(f"Angel One rate limit for India VIX retry: {data}")
                 if not data or data.get("status") is False:
+                    if self._is_rate_limit_error(data):
+                        self._record_rate_limit("get_india_vix:retry")
+                        raise AngelOneError(
+                            f"Angel One rate limit for India VIX retry: {data}"
+                        )
                     retry_message = (
                         data.get("message", "Unknown")
                         if data
@@ -745,14 +1433,74 @@ class AngelOneSession:
     # under that so a whole trading session reuses one download.
     _INSTRUMENT_MASTER_TTL = 24 * 3600  # hard upper bound; actual refresh is calendar-day based
 
-    # Persistent cache contains ONLY the filtered NFO rows actually needed by
-    # this application (~3k rows), not the 30-40MB raw Angel master.
-    # This prevents every service restart from re-downloading the full master.
+    # Persistent cache contains only index derivatives plus the current
+    # NSE F&O stock universe (OPTSTK/FUTSTK) and their NSE cash EQ rows.
+    # The schema version invalidates older index-only caches automatically.
+    _INSTRUMENT_CACHE_SCHEMA_VERSION = 4
     _INSTRUMENT_CACHE_FILE = (
         Path(__file__).resolve().parents[2]
         / "data"
         / "angel_instrument_master_filtered.json"
     )
+
+    @classmethod
+    def _filter_instrument_master_rows(cls, rows: List[Dict]) -> List[Dict]:
+        """
+        Keep the four supported index derivative families and the live NSE
+        F&O stock universe. Stock EQ rows are retained only when the same
+        underlying has an OPTSTK/FUTSTK contract, avoiding the full cash
+        equity master and preventing arbitrary non-F&O stocks being treated
+        as supported derivatives.
+        """
+        index_names = set(cls.NFO_SYMBOL_MAP.values())
+        index_rows = [
+            row for row in rows
+            if isinstance(row, dict)
+            and row.get("name") in index_names
+            and row.get("exch_seg") == cls.DERIVATIVE_EXCHANGE_MAP.get(
+                row.get("name"), "NFO"
+            )
+            and row.get("instrumenttype") in ("OPTIDX", "FUTIDX")
+            and row.get("expiry")
+            and row.get("token")
+        ]
+
+        stock_derivative_rows = [
+            row for row in rows
+            if isinstance(row, dict)
+            and row.get("exch_seg") == "NFO"
+            and row.get("instrumenttype") in ("OPTSTK", "FUTSTK")
+            and row.get("name")
+            and row.get("name") not in index_names
+            and row.get("expiry")
+            and row.get("token")
+        ]
+        stock_names = {str(row["name"]).strip().upper()
+                       for row in stock_derivative_rows}
+
+        stock_cash_rows = [
+            row for row in rows
+            if isinstance(row, dict)
+            and row.get("exch_seg") == "NSE"
+            and str(row.get("instrumenttype") or "").strip() in ("", "EQ")
+            and str(row.get("symbol") or "").upper().endswith("-EQ")
+            and str(row.get("name") or "").strip().upper() in stock_names
+            and row.get("token")
+        ]
+        # Retain only MCX commodity futures and options in the compact cache.
+        # Angel One identifies commodity options as OPTFUT; keep the exact
+        # master rows so Mini/Micro variants can be discovered by name.
+        mcx_derivative_rows = [
+            row for row in rows
+            if isinstance(row, dict)
+            and row.get("exch_seg") == "MCX"
+            and row.get("instrumenttype") in ("FUTCOM", "OPTFUT")
+            and row.get("name")
+            and row.get("expiry")
+            and row.get("token")
+            and row.get("symbol")
+        ]
+        return index_rows + stock_derivative_rows + stock_cash_rows + mcx_derivative_rows
 
     async def _ensure_instruments(self) -> None:
         """
@@ -760,13 +1508,12 @@ class AngelOneSession:
 
         Cache layers:
           1. in-memory cache for normal requests;
-          2. same-day persistent disk cache across service restarts;
-          3. Angel One download only when the daily disk cache is missing,
-             stale, corrupt, or invalid.
+          2. same-day versioned persistent cache across service restarts;
+          3. Angel One download only when the daily cache is missing,
+             stale, corrupt, or from an older index-only schema.
 
-        The persistent cache stores only NIFTY/BANKNIFTY/FINNIFTY NFO
-        options/futures rows, so it remains small and avoids retaining the
-        full 150k+ raw instrument master in memory.
+        The filtered cache retains index derivatives, NSE F&O stock
+        derivatives, and only the matching NSE cash EQ rows.
         """
         now = time.time()
         today = now_ist().date()
@@ -849,27 +1596,15 @@ class AngelOneSession:
             if not isinstance(loaded, list) or not loaded:
                 raise AngelOneError("Instrument master download returned no rows")
 
-            # Keep only the instruments this application actually resolves.
-            _wanted_names = set(self.NFO_SYMBOL_MAP.values())
-            _wanted_exchanges = set(self.DERIVATIVE_EXCHANGE_MAP.values())
-
-            def _filter(rows):
-                return [
-                    r for r in rows
-                    if isinstance(r, dict)
-                    and r.get("exch_seg") in _wanted_exchanges
-                    and r.get("name") in _wanted_names
-                    and r.get("instrumenttype") in ("OPTIDX", "FUTIDX")
-                    and r.get("expiry")
-                ]
-
-            # Offload the 150k-row filter from the event loop.
-            loaded = await asyncio.to_thread(_filter, loaded)
+            # Filter the raw 150k+ row master off the event loop.
+            loaded = await asyncio.to_thread(
+                self._filter_instrument_master_rows, loaded
+            )
 
             if not loaded:
                 raise AngelOneError(
-                    "Instrument master download returned no matching "
-                    "NIFTY/BANKNIFTY/FINNIFTY rows after filtering"
+                    "Instrument master download returned no supported "
+                    "index, NSE F&O stock, or MCX derivative rows after filtering"
                 )
 
             self._instruments = loaded
@@ -893,9 +1628,8 @@ class AngelOneSession:
                 )
 
             logger.info(
-                "Angel One instrument master cached — %d rows "
-                "(filtered to NIFTY/BANKNIFTY/FINNIFTY), "
-                "cache_day=%s",
+                "Angel One instrument master cached — %d filtered "
+                "index/F&O-stock rows, cache_day=%s",
                 len(loaded),
                 today,
             )
@@ -913,43 +1647,69 @@ class AngelOneSession:
             return None
 
         cached_day = payload.get("cache_day")
+        schema_version = payload.get("schema_version")
         rows = payload.get("rows")
 
-        if cached_day != today.isoformat():
+        if (
+            cached_day != today.isoformat()
+            or schema_version != AngelOneSession._INSTRUMENT_CACHE_SCHEMA_VERSION
+        ):
             return None
 
         if not isinstance(rows, list) or not rows:
             return None
 
-        # Validate the shape enough to avoid treating arbitrary/stale JSON
-        # as a valid instrument master.
         valid_rows = [
-            r for r in rows
+            row for row in rows
             if (
-                isinstance(r, dict)
-                and r.get("exch_seg") in ("NFO", "BFO")
-                and r.get("instrumenttype") in ("OPTIDX", "FUTIDX")
-                and r.get("expiry")
-                and r.get("name")
-                and r.get("token")
+                isinstance(row, dict)
+                and row.get("token")
+                and row.get("name")
+                and (
+                    (
+                        row.get("exch_seg") in ("NFO", "BFO")
+                        and row.get("instrumenttype") in (
+                            "OPTIDX", "FUTIDX", "OPTSTK", "FUTSTK"
+                        )
+                        and row.get("expiry")
+                    )
+                    or (
+                        row.get("exch_seg") == "MCX"
+                        and row.get("instrumenttype") in ("FUTCOM", "OPTFUT")
+                        and row.get("expiry")
+                        and row.get("symbol")
+                    )
+                    or (
+                        row.get("exch_seg") == "NSE"
+                        and str(row.get("symbol") or "").upper().endswith("-EQ")
+                    )
+                )
             )
         ]
 
-
-        # Reject an older same-day cache that contains only NFO rows.
-        # The current instrument schema must include real SENSEX BFO
-        # derivatives so SENSEX can resolve without NSE/NFO substitution.
+        # Never accept an index-only or incomplete cache as the new schema.
         has_sensex_bfo = any(
-            isinstance(r, dict)
-            and r.get("name") == "SENSEX"
-            and r.get("exch_seg") == "BFO"
-            and r.get("instrumenttype") in ("OPTIDX", "FUTIDX")
-            and r.get("expiry")
-            and r.get("token")
-            for r in valid_rows
+            row.get("name") == "SENSEX"
+            and row.get("exch_seg") == "BFO"
+            and row.get("instrumenttype") in ("OPTIDX", "FUTIDX")
+            and row.get("expiry")
+            for row in valid_rows
         )
+        stock_names = {
+            str(row.get("name") or "").strip().upper()
+            for row in valid_rows
+            if row.get("exch_seg") == "NFO"
+            and row.get("instrumenttype") in ("OPTSTK", "FUTSTK")
+            and row.get("expiry")
+        }
+        cash_names = {
+            str(row.get("name") or "").strip().upper()
+            for row in valid_rows
+            if row.get("exch_seg") == "NSE"
+            and str(row.get("symbol") or "").upper().endswith("-EQ")
+        }
 
-        if not has_sensex_bfo:
+        if not has_sensex_bfo or not stock_names.intersection(cash_names):
             return None
         return valid_rows or None
 
@@ -964,6 +1724,7 @@ class AngelOneSession:
 
         payload = {
             "cache_day": today.isoformat(),
+            "schema_version": AngelOneSession._INSTRUMENT_CACHE_SCHEMA_VERSION,
             "rows": rows,
         }
 
@@ -1118,6 +1879,160 @@ class AngelOneSession:
                 continue
         return datetime.max
 
+    async def resolve_option_tokens(
+        self,
+        symbol: str,
+        expiry: Optional[str] = None,
+        strikes_each_side: Optional[int] = 10,
+        spot_price: Optional[float] = None,
+    ) -> List[Dict]:
+        """
+        Resolve option token metadata from the cached instrument master only.
+
+        IMPORTANT:
+        - No Angel market-data quote call.
+        - No getMarketData().
+        - No futures quote resolution.
+        - Keeps the same expiry and ATM +/- N strike selection semantics
+          used by get_option_chain().
+        - Intended for WebSocket subscription/token discovery.
+        """
+        await self.ensure_session()
+        await self._ensure_instruments()
+
+        if not isinstance(self._instruments, list) or not self._instruments:
+            raise AngelOneError("Instrument master not available")
+
+        sym = self.NFO_SYMBOL_MAP.get(symbol.upper(), symbol.upper())
+        derivative_exchange = self.DERIVATIVE_EXCHANGE_MAP.get(
+            symbol.upper(), "NFO"
+        )
+
+        instrument_type = "OPTIDX" if symbol.upper() in self.NFO_SYMBOL_MAP else "OPTSTK"
+        rows = [
+            r for r in self._instruments
+            if isinstance(r, dict)
+            and str(r.get("name") or "").strip().upper() == sym
+            and r.get("instrumenttype") == instrument_type
+            and r.get("exch_seg") == derivative_exchange
+            and r.get("expiry")
+        ]
+
+        if not rows:
+            raise AngelOneError(f"No option instruments found for {sym}")
+
+        expiries = sorted(
+            {r["expiry"] for r in rows},
+            key=self._expiry_sort_key,
+        )
+
+        valid_expiries = _valid_option_expiries(expiries)
+
+        if not valid_expiries:
+            raise AngelOneError(
+                f"No current/future option expiries found for {sym}"
+            )
+
+        if expiry:
+            norm_requested = _normalize_expiry(expiry)
+            matched = next(
+                (
+                    e for e in valid_expiries
+                    if _normalize_expiry(e) == norm_requested
+                ),
+                None,
+            )
+            chosen_expiry = matched or valid_expiries[0]
+        else:
+            chosen_expiry = valid_expiries[0]
+
+        rows = [
+            r for r in rows
+            if r.get("expiry") == chosen_expiry
+        ]
+
+        if not rows:
+            raise AngelOneError(
+                f"No option rows for {sym} expiry {chosen_expiry}"
+            )
+
+        if spot_price is not None and float(spot_price) > 0:
+            spot = float(spot_price)
+        else:
+            spot_info = await self.get_ltp(symbol)
+            spot = float(spot_info["price"])
+
+        def _strike(r: Dict) -> float:
+            try:
+                return float(r.get("strike", 0)) / 100.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        all_strikes = sorted(
+            {_strike(r) for r in rows if _strike(r) > 0}
+        )
+
+        if not all_strikes:
+            raise AngelOneError(
+                f"No valid strikes parsed for {sym} {chosen_expiry}"
+            )
+
+        atm_idx = min(
+            range(len(all_strikes)),
+            key=lambda i: abs(all_strikes[i] - spot),
+        )
+
+        if strikes_each_side is None:
+            selected_strikes = set(all_strikes)
+        else:
+            lo = max(0, atm_idx - strikes_each_side)
+            hi = min(
+                len(all_strikes),
+                atm_idx + strikes_each_side + 1,
+            )
+            selected_strikes = set(all_strikes[lo:hi])
+
+        selected_rows = [
+            r for r in rows
+            if _strike(r) in selected_strikes
+            and r.get("token")
+        ]
+
+        if not selected_rows:
+            raise AngelOneError(
+                f"No option tokens resolved for {sym} {chosen_expiry}"
+            )
+
+        metadata = []
+
+        for r in selected_rows:
+            tsym = str(r.get("symbol") or "")
+            if tsym.endswith("CE"):
+                option_type = "CE"
+            elif tsym.endswith("PE"):
+                option_type = "PE"
+            else:
+                continue
+
+            metadata.append(
+                {
+                    "symbol": symbol.upper(),
+                    "token": str(r["token"]).strip(),
+                    "expiry": r.get("expiry"),
+                    "strike": _strike(r),
+                    "optionType": option_type,
+                    "tradingsymbol": tsym,
+                }
+            )
+
+        if not metadata:
+            raise AngelOneError(
+                f"No CE/PE option tokens resolved for "
+                f"{sym} {chosen_expiry}"
+            )
+
+        return metadata
+
     async def get_option_chain(
         self,
         symbol: str,
@@ -1153,11 +2068,12 @@ class AngelOneSession:
         derivative_exchange = self.DERIVATIVE_EXCHANGE_MAP.get(
             symbol.upper(), "NFO"
         )
+        instrument_type = "OPTIDX" if symbol.upper() in self.NFO_SYMBOL_MAP else "OPTSTK"
         rows = [
             r for r in self._instruments
             if isinstance(r, dict)
-            and r.get("name") == sym
-            and r.get("instrumenttype") == "OPTIDX"
+            and str(r.get("name") or "").strip().upper() == sym
+            and r.get("instrumenttype") == instrument_type
             and r.get("exch_seg") == derivative_exchange
             and r.get("expiry")
         ]
@@ -1174,24 +2090,7 @@ class AngelOneSession:
         # of the sorted expiry list. Never use expiries[0] blindly because an
         # expired contract can make getMarketData return AB4030 / zero quotes.
 
-        from datetime import date
-
-        today = date.today()
-
-        valid_expiries = []
-        for e in expiries:
-            try:
-                e_norm = _normalize_expiry(e)
-                if not e_norm:
-                    continue
-                e_date = date.fromisoformat(e_norm)
-                if e_date >= today:
-                    valid_expiries.append(e)
-            except Exception:
-                logger.debug(
-                    "Angel One: unable to parse expiry %r while filtering expired contracts",
-                    e,
-                )
+        valid_expiries = _valid_option_expiries(expiries)
 
         if not valid_expiries:
             raise AngelOneError(
@@ -1317,11 +2216,18 @@ class AngelOneSession:
                         # Keep the original SmartConnect object so recovery can detect
                         # whether another coroutine already recovered the session.
                         failed_obj = self._obj
-                        body = await asyncio.to_thread(
-                            self._obj.getMarketData,
+                        body = await self._run_sdk_call(
+                    "getMarketData",
                             mode="FULL", exchangeTokens={derivative_exchange: batch}
                         )
                     except Exception as e:
+                        if self._is_rate_limit_error(e):
+                            self._record_rate_limit(
+                                f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
+                            )
+                            raise AngelOneError(
+                                f"Angel One rate limit for option-chain quotes: {e}"
+                            )
                         if not self._is_invalid_token(e):
                             raise AngelOneError(
                                 f"SDK getMarketData failed: {e}"
@@ -1346,11 +2252,15 @@ class AngelOneSession:
                             await self._throttle(
                                 call_name=f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
                             )
-                            body = await asyncio.to_thread(
-                                self._obj.getMarketData,
+                            body = await self._run_sdk_call(
+                    "getMarketData",
                                 mode="FULL", exchangeTokens={derivative_exchange: batch}
                             )
                         except Exception as retry_error:
+                            if self._is_rate_limit_error(retry_error):
+                                self._record_rate_limit(
+                                    f"option_chain_quotes:{sym}:batch{i // 50 + 1}:retry"
+                                )
                             raise AngelOneError(
                                 "Option-chain quote fetch failed after "
                                 f"session recovery: {retry_error}"
@@ -1395,6 +2305,13 @@ class AngelOneSession:
                         or ""
                     )
 
+                    if self._is_rate_limit_error(error_text):
+                        self._record_rate_limit(
+                            f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
+                        )
+                        raise AngelOneError(
+                            f"Angel One rate limit for option-chain quotes: {error_text}"
+                        )
                     if self._is_invalid_token(error_text):
                         logger.warning(
                             "Angel One Invalid Token response on option-chain batch %s "
@@ -1416,11 +2333,15 @@ class AngelOneSession:
                             await self._throttle(
                                 call_name=f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
                             )
-                            body = await asyncio.to_thread(
-                                self._obj.getMarketData,
+                            body = await self._run_sdk_call(
+                    "getMarketData",
                                 mode="FULL", exchangeTokens={derivative_exchange: batch}
                             )
                         except Exception as retry_error:
+                            if self._is_rate_limit_error(retry_error):
+                                self._record_rate_limit(
+                                    f"option_chain_quotes:{sym}:batch{i // 50 + 1}:retry"
+                                )
                             raise AngelOneError(
                                 "Option-chain quote fetch failed after "
                                 f"session recovery: {retry_error}"
@@ -1438,6 +2359,10 @@ class AngelOneSession:
                                 or body.get("message")
                                 or "Unknown"
                             )
+                            if self._is_rate_limit_error(retry_text):
+                                self._record_rate_limit(
+                                    f"option_chain_quotes:{sym}:batch{i // 50 + 1}:retry"
+                                )
                             raise AngelOneError(
                                 "Option-chain quote fetch failed after session "
                                 f"recovery: {retry_text}"
@@ -1550,12 +2475,12 @@ class AngelOneSession:
                 "totalSellQuantity":   safe_float(q.get("totSellQuan", 0)),
                 "exchangeFeedTime":    q.get("exchFeedTime"),
                 "exchangeTradeTime":   q.get("exchTradeTime"),
-                "openInterest":         safe_float(q.get("opnInterest", q.get("openInterest", 0))),
-                "changeinOpenInterest": safe_float(q.get("opnInterestChange", 0)),
-                "lastPrice":            safe_float(q.get("ltp", 0)),
+                "openInterest":         _optional_quote_float(q, "opnInterest", "openInterest"),
+                "changeinOpenInterest": _optional_quote_float(q, "opnInterestChange"),
+                "lastPrice":            _optional_quote_float(q, "ltp"),
                 "change":               safe_float(q.get("netChange", 0)),
                 "impliedVolatility":    chain_iv,
-                "totalTradedVolume":    safe_float(q.get("tradeVolume", 0)),
+                "totalTradedVolume":    _optional_quote_float(q, "tradeVolume"),
             }
             row = strike_map.setdefault(strike, {"strikePrice": strike, "expiryDate": chosen_expiry})
             row[opt_type] = leg
@@ -1578,6 +2503,18 @@ class AngelOneSession:
 
         lot_size = next(iter(lot_sizes)) if len(lot_sizes) == 1 else 0
 
+        # Tick size is also contract metadata; expose it only when every
+        # selected CE/PE instrument agrees on one positive value.
+        tick_sizes = set()
+        for _r in selected_rows:
+            try:
+                _tick = float(_r.get("tick_size") or _r.get("ticksize") or 0)
+            except (TypeError, ValueError):
+                _tick = 0.0
+            if _tick > 0:
+                tick_sizes.add(_tick)
+        tick_size = next(iter(tick_sizes)) if len(tick_sizes) == 1 else 0.0
+
         logger.info(
             f"Angel One option chain built: {len(chain_rows)} strikes "
             f"for {sym} {chosen_expiry}, lot_size={lot_size}"
@@ -1588,6 +2525,7 @@ class AngelOneSession:
             "all_expiries":     expiries,
             "underlying_price": spot,
             "lot_size":         lot_size,
+            "tick_size":        tick_size,
             "data":             chain_rows,
             "data_source":      "angel_one_composed",
         }
@@ -1612,16 +2550,19 @@ class AngelOneSession:
         docstring.
         """
         await self.ensure_session()
-        info = self.SYMBOL_TOKENS.get(symbol.upper())
+        symbol_upper = str(symbol or "").strip().upper()
+        info = self.SYMBOL_TOKENS.get(symbol_upper)
         if not info:
-            raise AngelOneError(f"Unknown symbol: {symbol}")
+            info = await self._resolve_cash_instrument(symbol_upper)
+        if not info:
+            raise AngelOneError(f"Unknown or unsupported symbol: {symbol}")
         return await self._fetch_candles(
             info["exchange"],
             info["token"],
             interval,
             from_date,
             to_date,
-            label=symbol.upper(),
+            label=symbol_upper,
             fail_fast_rate_limit=fail_fast_rate_limit,
         )
 
@@ -1650,6 +2591,34 @@ class AngelOneSession:
             label=f"{symbol.upper()} FUT"
         )
 
+    async def get_futures_contract_info(self, symbol: str) -> Optional[Dict]:
+        """Resolve and return the exact current front-month futures identity."""
+        info = await self._resolve_futures_token(symbol)
+        return dict(info) if info else None
+
+    async def get_futures_candle_snapshot(
+        self,
+        symbol: str,
+        interval: str = "ONE_MINUTE",
+        from_date: str = "",
+        to_date: str = "",
+        contract_info: Optional[Dict] = None,
+    ) -> Dict:
+        """Return contract identity together with its historical OHLCV candles.
+
+        Unlike get_futures_candle_data(), this method preserves the exact
+        front-month instrument identity for durable, contract-scoped storage.
+        """
+        info = dict(contract_info) if isinstance(contract_info, dict) else await self._resolve_futures_token(symbol)
+        if not info:
+            raise AngelOneError(f"No futures instrument found for {symbol}")
+        candles = await self._fetch_candles(
+            info["exchange"], info["token"], interval, from_date, to_date,
+            label=f"{symbol.upper()} FUT {info.get('tradingsymbol') or ''}",
+            fail_fast_rate_limit=True,
+        )
+        return {"contract": dict(info), "candles": candles}
+
     async def _resolve_futures_token(self, symbol: str) -> Optional[Dict]:
         """
         Nearest-expiry NFO index-future token for `symbol`, resolved from
@@ -1665,11 +2634,12 @@ class AngelOneSession:
         derivative_exchange = self.DERIVATIVE_EXCHANGE_MAP.get(
             symbol.upper(), "NFO"
         )
+        instrument_type = "FUTIDX" if symbol.upper() in self.NFO_SYMBOL_MAP else "FUTSTK"
         rows = [
             r for r in self._instruments
             if isinstance(r, dict)
-            and r.get("name") == sym
-            and r.get("instrumenttype") == "FUTIDX"
+            and str(r.get("name") or "").strip().upper() == sym
+            and r.get("instrumenttype") == instrument_type
             and r.get("exch_seg") == derivative_exchange
             and r.get("expiry")
         ]
@@ -1739,13 +2709,16 @@ class AngelOneSession:
             try:
                 await self._throttle(call_name=f"futures_ltp:{sym}")
 
-                body = await asyncio.to_thread(
-                    self._obj.getMarketData,
+                body = await self._run_sdk_call(
+                    "getMarketData",
                     mode="LTP",
                     exchangeTokens={derivative_exchange: [token]},
                 )
 
             except Exception as e:
+                if self._is_rate_limit_error(e):
+                    self._record_rate_limit(f"futures_ltp:{sym}")
+                    return None
                 if self._is_invalid_token(e):
                     logger.warning(
                         "Angel One Invalid Token on futures LTP for %s; "
@@ -1762,12 +2735,15 @@ class AngelOneSession:
                             await self._throttle(
                                 call_name=f"futures_ltp:{sym}:retry"
                             )
-                            body = await asyncio.to_thread(
-                                self._obj.getMarketData,
+                            body = await self._run_sdk_call(
+                    "getMarketData",
                                 mode="LTP",
                                 exchangeTokens={derivative_exchange: [token]},
                             )
                         except Exception as retry_error:
+                            if self._is_rate_limit_error(retry_error):
+                                self._record_rate_limit(f"futures_ltp:{sym}:retry")
+                                return None
                             if self._is_invalid_token(retry_error):
                                 logger.warning(
                                     "Futures LTP retry still has Invalid Token "
@@ -1828,6 +2804,9 @@ class AngelOneSession:
                     or ""
                 )
 
+                if self._is_rate_limit_error(error_text):
+                    self._record_rate_limit(f"futures_ltp:{sym}")
+                    return None
                 if self._is_invalid_token(error_text):
                     logger.warning(
                         "Angel One Invalid Token response on futures LTP "
@@ -1845,11 +2824,19 @@ class AngelOneSession:
                                 call_name=f"futures_ltp:{sym}:retry"
                             )
 
-                            retry_body = await asyncio.to_thread(
-                                self._obj.getMarketData,
+                            retry_body = await self._run_sdk_call(
+                    "getMarketData",
                                 mode="LTP",
                                 exchangeTokens={derivative_exchange: [token]},
                             )
+
+                            if (
+                                isinstance(retry_body, dict)
+                                and retry_body.get("status") is False
+                                and self._is_rate_limit_error(retry_body)
+                            ):
+                                self._record_rate_limit(f"futures_ltp:{sym}:retry")
+                                return None
 
                             if (
                                 isinstance(retry_body, dict)
@@ -1907,14 +2894,17 @@ class AngelOneSession:
                 call_name=f"futures_ltp_fallback:{sym}"
             )
 
-            data = await asyncio.to_thread(
-                self._obj.ltpData,
+            data = await self._run_sdk_call(
+                    "ltpData",
                 info["exchange"],
                 info["tradingsymbol"],
                 token,
             )
 
         except Exception as e:
+            if self._is_rate_limit_error(e):
+                self._record_rate_limit(f"futures_ltp_fallback:{sym}")
+                return None
             if self._is_invalid_token(e):
                 logger.warning(
                     "Angel One Invalid Token on futures ltpData fallback "
@@ -1930,14 +2920,18 @@ class AngelOneSession:
                             call_name=f"futures_ltp_fallback:{sym}:retry"
                         )
 
-                        data = await asyncio.to_thread(
-                            self._obj.ltpData,
+                        data = await self._run_sdk_call(
+                    "ltpData",
                             info["exchange"],
                             info["tradingsymbol"],
                             token,
                         )
 
                     except Exception as retry_error:
+                        if self._is_rate_limit_error(retry_error):
+                            self._record_rate_limit(
+                                f"futures_ltp_fallback:{sym}:retry"
+                            )
                         logger.debug(
                             "Futures ltpData retry failed for %s: %s",
                             sym,
@@ -1965,6 +2959,9 @@ class AngelOneSession:
                 or ""
             )
 
+            if self._is_rate_limit_error(error_text):
+                self._record_rate_limit(f"futures_ltp_fallback:{sym}")
+                return None
             if self._is_invalid_token(error_text):
                 logger.warning(
                     "Angel One Invalid Token response on futures "
@@ -1982,8 +2979,8 @@ class AngelOneSession:
                             call_name=f"futures_ltp_fallback:{sym}:retry"
                         )
 
-                        retry_data = await asyncio.to_thread(
-                            self._obj.ltpData,
+                        retry_data = await self._run_sdk_call(
+                    "ltpData",
                             info["exchange"],
                             info["tradingsymbol"],
                             token,
@@ -1995,9 +2992,18 @@ class AngelOneSession:
                         ):
                             data = retry_data
                         else:
+                            if (
+                                isinstance(retry_data, dict)
+                                and self._is_rate_limit_error(retry_data)
+                            ):
+                                self._record_rate_limit(
+                                    f"futures_ltp_fallback:{sym}:retry"
+                                )
                             return None
 
                     except Exception as retry_error:
+                        if self._is_rate_limit_error(retry_error):
+                            self._record_rate_limit(f"futures_ltp_fallback:{sym}:retry")
                         logger.debug(
                             "Futures ltpData response retry failed "
                             "for %s: %s",
@@ -2068,15 +3074,7 @@ class AngelOneSession:
         }
 
         def _is_rate_limit(value) -> bool:
-            text = str(value).lower()
-            return any(marker in text for marker in (
-                "ab1021",
-                "too many requests",
-                "rate limit",
-                "access rate",
-                "exceeding access rate",
-                "access denied",
-            ))
+            return self._is_rate_limit_error(value)
 
         async def _call_candle_api():
             # Serialize the complete historical broker transaction.
@@ -2087,8 +3085,8 @@ class AngelOneSession:
                 await self._throttle(call_name=f"candle:{label}:{interval}")
                 # FIX (event-loop block): getCandleData() is a blocking
                 # `requests` call — offload it to a thread.
-                return await asyncio.to_thread(
-                    self._obj.getCandleData,
+                return await self._run_sdk_call(
+                    "getCandleData",
                     params,
                 )
 
@@ -2134,12 +3132,17 @@ class AngelOneSession:
             else:
                 priority = get_angel_call_priority()
 
-                # Background history collection must never poison the
-                # foreground broker path with a global cooldown.
+                # Background rate limits still fail fast without retry.
+                # Because this is the same SmartAPI session, briefly cool
+                # down subsequent calls to protect foreground requests too.
                 if priority == ANGEL_PRIORITY_BACKGROUND:
+                    self._rate_limit_cooldown_until = max(
+                        self._rate_limit_cooldown_until,
+                        time.time() + 8.0,
+                    )
                     logger.warning(
                         "Angel One background rate limit hit for %s — "
-                        "skipping retry/cooldown",
+                        "shared 8s cooldown; skipping retry",
                         label or token,
                     )
                     raise AngelOneError(
@@ -2170,7 +3173,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )
@@ -2241,9 +3247,13 @@ class AngelOneSession:
                 priority = get_angel_call_priority()
 
                 if priority == ANGEL_PRIORITY_BACKGROUND:
+                    self._rate_limit_cooldown_until = max(
+                        self._rate_limit_cooldown_until,
+                        time.time() + 8.0,
+                    )
                     logger.warning(
                         "Angel One background rate limit response for %s — "
-                        "skipping retry/cooldown",
+                        "shared 8s cooldown; skipping retry",
                         label or token,
                     )
                     raise AngelOneError(
@@ -2274,7 +3284,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )
@@ -2337,8 +3350,10 @@ class AngelOneSession:
 
         try:
             # FIX (event-loop block): offload blocking SDK call.
-            resp = await asyncio.to_thread(self._obj.position)
+            resp = await self._run_sdk_call("position")
         except Exception as e:
+            if self._is_rate_limit_error(e):
+                self._record_rate_limit("positions")
             raise AngelOneError(f"Positions fetch failed: {e}")
 
         _t_position = time.perf_counter()
@@ -2352,6 +3367,8 @@ class AngelOneSession:
         )
 
         if not resp or resp.get("status") is False:
+            if self._is_rate_limit_error(resp):
+                self._record_rate_limit("positions")
             raise AngelOneError(
                 f"Positions error: {resp.get('message', 'Unknown') if resp else 'No response'}"
             )

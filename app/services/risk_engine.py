@@ -142,9 +142,9 @@ def assess_risk(
             f"{NO_TRADE_CONDITIONS['expiry_gamma']} (expiry in {days_to_expiry} day(s))"
         )
 
-    # Weak confluence
+    # LOW confluence is a risk warning, not an independent hard denial.
     if confluence_quality == "LOW":
-        no_trade_reasons.append(
+        warnings.append(
             f"{NO_TRADE_CONDITIONS['weak_confluence']} — quality: LOW"
         )
 
@@ -242,7 +242,7 @@ def assess_risk(
             )
         elif market_regime == "EXPIRY_HIGH_GAMMA":
             warnings.append("EXPIRY_HIGH_GAMMA regime - elevated gamma risk")
-    elif confluence_quality == "MEDIUM" or signal_strength < 55:
+    elif confluence_quality in ("LOW", "MEDIUM") or signal_strength < 55:
         risk_level = "MEDIUM"
     else:
         risk_level = "LOW"

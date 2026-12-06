@@ -360,9 +360,22 @@ class TestRiskEngine:
         result = assess_risk(**self._good_params(market_regime="EXPIRY_HIGH_GAMMA"))
         assert result["allowed"] is False
 
-    def test_low_confluence_rejected(self):
+    def test_low_confluence_is_warning_with_medium_risk(self):
         result = assess_risk(**self._good_params(confluence_quality="LOW"))
+        assert result["allowed"] is True
+        assert result["risk_level"] == "MEDIUM"
+        assert any("quality: LOW" in warning for warning in result["warnings"])
+        assert result["no_trade_reasons"] == []
+
+    def test_low_confluence_does_not_override_daily_loss_hard_gate(self):
+        result = assess_risk(**self._good_params(
+            confluence_quality="LOW",
+            capital=200000,
+            daily_pnl=-7000,
+        ))
         assert result["allowed"] is False
+        assert any("daily" in reason.lower() for reason in result["no_trade_reasons"])
+        assert any("quality: LOW" in warning for warning in result["warnings"])
 
     def test_low_rr_rejected(self):
         result = assess_risk(**self._good_params(rr_ratio=1.0, option_rr_ratio=1.0))

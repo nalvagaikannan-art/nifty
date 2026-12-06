@@ -137,7 +137,7 @@
 #lt-root {
   background: var(--lt-bg);
   color: var(--lt-text);
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'Noto Sans Tamil', 'Latha', 'Nirmala UI', 'Segoe UI', system-ui, -apple-system, sans-serif;
   font-size: 15px;
   min-height: 100vh;
   padding: 0 0 80px 0; /* bottom nav space */
@@ -180,7 +180,10 @@
   display: inline-block;
   animation: ltpulse 1.8s infinite;
 }
-.lt-status-group { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.lt-status-group { display: flex; align-items: center; gap: 10px; cursor: pointer; flex-wrap:wrap; padding:6px 9px; border:1px solid var(--lt-border2); border-radius:10px; background:var(--lt-card); }
+.lt-status-checked { display:inline-flex; align-items:center; gap:5px; color:var(--lt-text3); font-size:10px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lt-status-checked::before { content:''; width:5px; height:5px; border-radius:50%; background:var(--lt-text3); }
+@media(max-width:640px){ .lt-header-right{gap:6px;flex-wrap:wrap;justify-content:flex-end}.lt-status-group{gap:7px;padding:5px 7px}.lt-live-dot{font-size:10px}.lt-status-checked{font-size:9px} }
 .lt-live-dot.unavail { color: var(--lt-red); }
 .lt-live-dot.unavail::before { background: var(--lt-red); animation: none; opacity: .6; }
 @keyframes ltpulse {
@@ -238,6 +241,13 @@
   color: var(--lt-green);
 }
 
+/* Backend-verified symbol watchlist; selection reuses the dashboard's normal data flow. */
+.lt-watchlist{margin:-3px 0 12px;padding:10px 12px;background:var(--lt-card);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow)}
+.lt-watchlist-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:800}
+.lt-watchlist-items{display:flex;gap:6px;overflow-x:auto;padding:2px 1px 5px;scrollbar-width:thin}
+.lt-watch-chip{flex:0 0 auto;border:1px solid var(--lt-border2);border-radius:999px;background:var(--lt-gray-bg);color:var(--lt-text2);padding:6px 10px;font-size:11px;font-weight:800;cursor:pointer}
+.lt-watch-chip.active{border-color:var(--lt-green);background:var(--lt-green-bg);color:var(--lt-green)}
+.lt-watch-note{font-size:10px;color:var(--lt-text3);margin-top:4px}
 /* ── Card base ── */
 .lt-card {
   background: var(--lt-card);
@@ -396,6 +406,16 @@
   margin-top: 3px;
   font-weight: 600;
 }
+
+
+.lt-history-panel{margin:12px 0;padding:13px 14px;background:var(--lt-card);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow)}
+.lt-history-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.lt-history-list{display:grid;gap:7px}
+.lt-history-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:9px 10px;background:var(--lt-gray-bg);border:1px solid var(--lt-gray-bd);border-radius:8px}
+.lt-history-main{font-size:12px;font-weight:800;color:var(--lt-text)}
+.lt-history-meta{font-size:10px;color:var(--lt-text3);margin-top:3px}
+.lt-history-empty{font-size:11px;color:var(--lt-text3);padding:10px;background:var(--lt-gray-bg);border-radius:8px}
+.lt-history-score{font-size:11px;font-weight:800;color:var(--lt-text2);text-align:right}
 
 /* ── ALL INDEX SIGNAL BOARD ── */
 .lt-all-signals {
@@ -996,8 +1016,10 @@
       <span class="lt-status-group" id="lt-status-group" title="Click to refresh status">
         <span class="lt-live-dot unavail" id="lt-status-ai">● AI</span>
         <span class="lt-live-dot unavail" id="lt-status-angel">● Angel One</span>
-        <span class="lt-live-dot unavail" id="lt-status-market">● Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-market">● Cash Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-derivatives" title="Mixed-expiry index option chain; expiring contracts close at 15:30">● Derivatives</span>
       </span>
+      <span class="lt-status-checked" id="lt-status-checked" title="Backend status check time, not quote freshness">Status check --:--:--</span>
       <span class="lt-time" id="lt-clock">--:-- --</span>
       <button class="lt-ref-btn" id="lt-ref-btn" onclick="ltRefresh(true)">↻ Refresh</button>
     </div>
@@ -1011,7 +1033,146 @@
       <button class="lt-sym-btn" data-sym="BANKNIFTY" onclick="ltSetSym(this,'BANKNIFTY')">BANK</button>
       <button class="lt-sym-btn" data-sym="FINNIFTY" onclick="ltSetSym(this,'FINNIFTY')">FIN</button>
       <button class="lt-sym-btn" data-sym="SENSEX" onclick="ltSetSym(this,'SENSEX')">SENSEX</button>
+      <select id="lt-stock-select" aria-label="NSE F&O Stock" onchange="if(this.value)ltSetSym(null,this.value)" style="margin-left:.5rem;max-width:190px;">
+        <option value="">NSE F&O Stocks…</option>
+      </select>
     </div>
+
+    <section id="lt-quick-guide" aria-label="Dashboard usage guide">
+      <div class="lt-guide-heading">
+        <div><span class="lt-guide-eyebrow">QUICK START · MARKET WATCH</span><h2>இந்த Dashboard-ஐ எப்படி பயன்படுத்துவது?</h2></div>
+        <a href="/call-tracker">Calls &amp; முடிவுகள் பார்க்க →</a>
+      </div>
+      <div class="lt-guide-steps">
+        <article><span class="lt-guide-number">01</span><div><strong>சந்தையைத் தேர்வு செய்யுங்கள்</strong><p>NIFTY / BANK / FIN / SENSEX அல்லது NSE F&amp;O stock-ஐத் தேர்ந்தெடுக்கவும்.</p></div></article>
+        <article><span class="lt-guide-number">02</span><div><strong>வாய்ப்பையும் காரணத்தையும் பாருங்கள்</strong><p>Direction, signal strength, data coverage மற்றும் freshness-ஐ ஒன்றாகச் சரிபார்க்கவும்.</p></div></article>
+        <article><span class="lt-guide-number">03</span><div><strong>Entry அனுமதியைத் தனியாகச் சரிபார்க்கவும்</strong><p>Opportunity என்பது ஒரு ஆய்வு வாய்ப்பு; Risk APPROVED இல்லையெனில் புதிய entry அனுமதி இல்லை.</p></div></article>
+        <article><span class="lt-guide-number">04</span><div><strong>முடிவைத் தொடர்ந்து கண்காணிக்கவும்</strong><p>Call Tracker-ல் பழைய calls, quote replay, target / stop நிலையைப் பாருங்கள்.</p></div></article>
+      </div>
+      <div class="lt-guide-footer"><span><b>முக்கியம்:</b> Quality score என்பது தரவரிசை; வெற்றி சதவீதம் அல்ல. WAIT என்றால் உறுதிப்படுத்தப்பட்ட entry இல்லை.</span><a href="/analysis">முழு Analysis Workspace →</a></div>
+    </section>
+
+    <section id="lt-workspace-hub" aria-label="Market workspaces" style="margin:12px 0;padding:14px;background:var(--lt-card,#fff);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div><div style="font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--lt-text3);">MARKET WORKSPACES</div><h2 style="font-size:16px;margin:3px 0 0;color:var(--lt-text);">சந்தை வாரியான பணியிடங்கள்</h2></div>
+        <a href="/market" style="font-size:12px;font-weight:750;text-decoration:none;color:var(--lt-blue);">Market Intel →</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;">
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🇮🇳 NSE · Index + F&amp;O Watch</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Index analysis மற்றும் broker-verified F&amp;O stock cash-mover scan. Stock derivative calls தனியாக உறுதிப்படுத்தப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">ANALYSIS WORKSPACE →</span>
+        </a>
+        <a href="/analysis#mcx-workspace" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🪙 MCX · Commodity Futures</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Verified FUTCOM quote / candle கிடைத்தால் futures technical analysis. Options catalogue மட்டும்; CE/PE live analysis இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">FUTURES WORKSPACE →</span>
+        </a>
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🔵 BSE · SENSEX</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">SENSEX index analysis உள்ளது. BSE individual-stock F&amp;O contract coverage இன்னும் சரிபார்க்கப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-blue);">SENSEX ANALYSIS →</span>
+        </a>
+        <div style="padding:12px;border:1px dashed var(--lt-border2);border-radius:11px;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🌅 Overnight / Pre-market</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Previous-day HOLD / EXIT / REVERSE மற்றும் next-day bias report இன்னும் validated workflow ஆக இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-text3);">NOT YET AVAILABLE</span>
+        </div>
+      </div>
+      <p style="margin:9px 0 0;font-size:11px;line-height:1.5;color:var(--lt-text3);">குறிப்பு: இவை வழிசெலுத்தல் மற்றும் coverage விளக்கங்கள். Data source / freshness கிடைக்காவிட்டால் signal உருவாக்கப்படாது; broker order placement இல்லை.</p>
+    </section>
+
+    <section id="lt-watchlist" class="lt-watchlist" aria-label="Broker verified NSE watchlist">
+      <div class="lt-watchlist-head"><span>Watchlist · NSE F&amp;O</span><span id="lt-watch-count">Loading symbols…</span></div>
+      <input id="lt-watch-search" type="search" autocomplete="off" placeholder="Search verified symbols…" aria-label="Search verified watchlist symbols" style="width:100%;box-sizing:border-box;margin:0 0 8px;padding:8px 10px;border:1px solid var(--lt-border2);border-radius:8px;background:var(--lt-gray-bg);color:var(--lt-text);font-size:12px;">
+      <div id="lt-watchlist-items" class="lt-watchlist-items" role="group" aria-label="Select dashboard symbol">
+        <span class="lt-watch-note">Broker-verified symbol list loading…</span>
+      </div>
+      <div class="lt-watch-note" id="lt-watch-note">Selection loads the existing dashboard analysis; this list does not imply a live quote.</div>
+    </section>
+
+    <section id="lt-market-universe" aria-label="Unified market coverage" style="margin:0 0 12px;padding:12px 14px;background:#fff;border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <strong style="color:var(--lt-text);">சந்தை விரிவு · NSE + MCX</strong>
+        <a href="/analysis" style="font-size:12px;font-weight:700;color:var(--lt-blue);text-decoration:none;">முழு Market Workspace →</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;">
+        <div style="padding:9px;background:var(--lt-gray-bg);border:1px solid var(--lt-gray-bd);border-radius:8px;"><small>NSE Indices + F&amp;O Stocks</small><br><strong id="lt-universe-nse">--</strong></div>
+        <div style="padding:9px;background:var(--lt-gray-bg);border:1px solid var(--lt-gray-bd);border-radius:8px;"><small>MCX Futures</small><br><strong id="lt-universe-mcx-fut">--</strong></div>
+        <div style="padding:9px;background:var(--lt-gray-bg);border:1px solid var(--lt-gray-bd);border-radius:8px;"><small>MCX Options Catalogue</small><br><strong id="lt-universe-mcx-opt">--</strong></div>
+      </div>
+      <div id="lt-universe-note" role="status" aria-live="polite" style="font-size:11px;color:var(--lt-text3);margin-top:8px;">Market registry loading…</div>
+    </section>
+    <script>
+    (function(){
+      var root=document.getElementById('lt-market-universe');
+      if(!root || root.dataset.ready==='1') return;
+      root.dataset.ready='1';
+      fetch('/api/market/universe',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(d){
+        var n=d.nse||{},m=d.mcx||{};
+        document.getElementById('lt-universe-nse').textContent=n.available?((n.indices||[]).length+(n.stocks||[]).length):'Unavailable';
+        document.getElementById('lt-universe-mcx-fut').textContent=m.available?(m.futures||[]).length:'Unavailable';
+        document.getElementById('lt-universe-mcx-opt').textContent=m.available?(m.options_catalog||[]).length:'Unavailable';
+        document.getElementById('lt-universe-note').textContent='MCX Options catalogue only; live quotes/analysis not enabled. Missing data remains WAIT.';
+      }).catch(function(){document.getElementById('lt-universe-note').textContent='Market registry unavailable; existing index dashboard remains available.';});
+    })();
+    </script>
+
+    <section id="mcx-goldpetal-widget" class="card" style="margin:10px 12px;padding:14px;border:1px solid var(--border);">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+    <div><div style="font-weight:800;">MCX · GOLD PETAL FUTURES</div><div id="mcx-gp-meta" style="font-size:.75rem;color:var(--text2);">Angel One MCX data check…</div></div>
+    <div style="text-align:right;"><div id="mcx-gp-ltp" style="font-size:1.45rem;font-weight:800;">--</div><button type="button" id="mcx-gp-refresh" class="btn btn-sm" style="margin-top:5px;">↻ Refresh</button></div>
+  </div>
+  <div id="mcx-gp-status" style="font-size:.76rem;color:var(--text2);margin-top:8px;">Quote status: checking</div>
+  <div style="font-size:.7rem;color:var(--text2);margin-top:5px;">MCX futures data only. Separate futures analysis; no NSE option-chain metrics are used.</div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;">
+    <button type="button" id="mcx-gp-analyze" class="btn btn-primary btn-sm">Run MCX Futures Analysis</button>
+    <span id="mcx-gp-analysis-action" style="font-weight:800;">Analysis not run</span>
+  </div>
+  <div id="mcx-gp-analysis-detail" style="font-size:.76rem;color:var(--text2);margin-top:7px;">Manual analysis only; no broker orders.</div>
+</section>
+<script>
+(function(){
+  var root=document.getElementById('mcx-goldpetal-widget');
+  if(!root || root.dataset.ready==='1') return;
+  root.dataset.ready='1';
+  var busy=false;
+  function refresh(){
+    if(busy) return;
+    busy=true;
+    var status=document.getElementById('mcx-gp-status');
+    status.textContent='Angel One MCX quote loading…';
+    fetch('/api/market/mcx/quote/GOLDPETAL',{cache:'no-store'})
+      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});})
+      .then(function(d){
+        if(!d.available){
+          document.getElementById('mcx-gp-ltp').textContent='--';
+          document.getElementById('mcx-gp-meta').textContent='Contract / quote not currently available';
+          status.textContent=d.reason||'Angel One MCX quote unavailable';
+          return;
+        }
+        document.getElementById('mcx-gp-ltp').textContent='₹'+Number(d.ltp).toLocaleString('en-IN',{maximumFractionDigits:2});
+        document.getElementById('mcx-gp-meta').textContent=d.tradingsymbol+' · Expiry '+d.expiry+' · Tick ₹'+d.tick_size+' · Lot '+d.lot_size;
+        status.textContent='Source: '+d.source+' · Observed '+d.observed_at+' · Exchange timestamp not supplied by this LTP endpoint';
+      })
+      .catch(function(e){status.textContent='MCX data unavailable: '+e.message;})
+      .finally(function(){busy=false;});
+  }
+  document.getElementById('mcx-gp-analyze').addEventListener('click',function(){
+    var button=this, action=document.getElementById('mcx-gp-analysis-action');
+    var detail=document.getElementById('mcx-gp-analysis-detail');
+    button.disabled=true; action.textContent='Checking candles…'; detail.textContent='Angel One MCX five-minute candle analysis';
+    fetch('/api/market/mcx/analysis/GOLDPETAL',{cache:'no-store'})
+      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});})
+      .then(function(d){
+        action.textContent=d.action||'WAIT';
+        var parts=[d.reason||'No reason supplied'];
+        if(d.last_candle_at) parts.push('Candle '+d.last_candle_at);
+        if(d.rsi14!==undefined) parts.push('RSI '+d.rsi14+' · EMA9 '+d.ema9+' · EMA21 '+d.ema21);
+        if(d.eligible){parts.push('Entry ref ₹'+d.entry_reference+' · Stop ₹'+d.stop_reference+' · Target ₹'+d.target_reference);}
+        parts.push('Paper analysis only · execution disabled');
+        detail.textContent=parts.join(' | ');
+      })
+      .catch(function(e){action.textContent='WAIT';detail.textContent='MCX analysis unavailable: '+e.message;})
+      .finally(function(){button.disabled=false;});
+  });
+  document.getElementById('mcx-gp-refresh').addEventListener('click',refresh);
+  refresh();
+  window.setInterval(refresh,15000);
+})();
+</script>
 
     <!-- ── WARNINGS ── -->
     <div id="lt-warnings"></div>
@@ -1103,6 +1264,40 @@
         </div>
       </div>
     </div>
+
+
+    <section class="lt-history-panel" aria-label="Selected symbol signal history">
+      <div class="lt-history-head">
+        <div class="lt-all-signals-title" style="margin:0;">SIGNAL HISTORY · <span id="lt-history-symbol">NIFTY</span></div>
+        <button type="button" class="lt-ref-btn" onclick="ltLoadSignalHistory()">↻ History</button>
+      </div>
+      <div class="lt-all-signals-note">Backend-persisted strategy events for the selected symbol. This is history, not a live entry instruction.</div>
+      <div id="lt-signal-history" class="lt-history-list" aria-live="polite"><div class="lt-history-empty">Loading signal history…</div></div>
+    </section>
+
+    <!-- ── F&O STOCK MARKET MOVERS ── -->
+    <div class="lt-all-signals" style="margin-top:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div class="lt-all-signals-title">NSE F&O STOCK MOVERS</div>
+        <button type="button" class="lt-sym-btn" onclick="ltRefreshFnoStockScan(true)">↻ Scan stocks</button>
+      </div>
+      <div class="lt-all-signals-note">Live cash-market price movement from Angel One batch quotes. This is a market-mover list only — not a CE/PE recommendation. News, fundamentals, relative-volume validation and option-entry checks are not included yet.</div>
+      <div id="lt-fno-stock-scan-status" class="lt-all-signals-note">Waiting for stock scan...</div>
+      <div class="lt-all-signals-grid" id="lt-fno-stock-movers">
+        <div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">F&O STOCKS</div><div class="lt-all-signal-action">LOADING...</div><div class="lt-all-signal-meta">Awaiting verified quote batch</div></div>
+      </div>
+    </div>
+
+    <!-- DAILY CLOSING REPORT -->
+    <section id="lt-daily-report" style="margin:12px 12px 16px;padding:14px;background:var(--lt-card);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong style="font-size:14px;">📘 Daily Closing Report</strong>
+        <span id="lt-daily-report-date" style="font-size:11px;color:var(--lt-text3);">Loading report...</span>
+      </div>
+      <div id="lt-daily-report-content" style="margin-top:10px;font-size:12px;color:var(--lt-text2);">
+        Report data loading...
+      </div>
+    </section>
 
     <!-- DESKTOP GRID START -->
     <div class="lt-desktop-grid">
@@ -1415,12 +1610,26 @@ function ltRenderAllSignalBoard(results){
   var rows = [];
   results.forEach(function(item){
     if(item.error){
-      rows.push({symbol:item.symbol, error:true, message:item.error});
+      rows.push({
+        symbol:item.symbol,
+        error:true,
+        message:item.message || String(item.error),
+        status:item.status || null,
+        detail:item.detail || ''
+      });
       return;
     }
 
     var d = item.data || {};
-    var action = ltAllSignalAction(d);
+    // The board is an opportunity-analysis surface, not an order-entry gate.
+    // Prefer the backend's explicit opportunity decision; keep the canonical
+    // entry action separately risk-gated for execution-oriented consumers.
+    var opportunityAction = String(d.opportunity_action || '').toUpperCase().trim();
+    var validOpportunity = ['BUY CE','BUY PE','SELL CE','SELL PE'].includes(opportunityAction);
+    var action = validOpportunity ? opportunityAction : ltAllSignalAction(d);
+    var entryStatus = String(d.opportunity_entry_status || (
+      d.fresh_entry_allowed === true ? 'PAPER_ENTRY_ALLOWED' : 'ANALYSIS_ONLY'
+    ));
     var rawSpot = d.spot;
 
     if(rawSpot && typeof rawSpot === 'object'){
@@ -1435,7 +1644,9 @@ function ltRenderAllSignalBoard(results){
 
     var type = action.endsWith('CE') ? 'CE'
       : action.endsWith('PE') ? 'PE' : null;
-    var strikes = Array.isArray(d.strikes) ? d.strikes : [];
+    var strikes = Array.isArray(d.opportunity_strikes)
+      ? d.opportunity_strikes
+      : (Array.isArray(d.strikes) ? d.strikes : []);
     var pick = type ? (strikes.find(function(s){
       return String(s.type || '').toUpperCase() === type;
     }) || null) : null;
@@ -1468,7 +1679,9 @@ function ltRenderAllSignalBoard(results){
       symbol:item.symbol,
       error:false,
       action:action,
+      entryStatus:entryStatus,
       strength:ltAllSignalStrength(d),
+      opportunityScore:(Number.isFinite(Number(d.best_score)) ? Math.round(Number(d.best_score)) : ltAllSignalStrength(d)),
       risk:ltAllSignalRisk(d),
       spotText:spotText,
       contract:contract,
@@ -1484,9 +1697,9 @@ function ltRenderAllSignalBoard(results){
 
   var strongestBuy = null;
   rows.forEach(function(r){
-    if(r.error || (r.action !== 'BUY CE' && r.action !== 'BUY PE') ||
-       r.strength === null) return;
-    if(strongestBuy === null || r.strength > strongestBuy.strength){
+    if(r.error || !['BUY CE','BUY PE','SELL CE','SELL PE'].includes(r.action) ||
+       r.opportunityScore === null) return;
+    if(strongestBuy === null || r.opportunityScore > strongestBuy.opportunityScore){
       strongestBuy = r;
     }
   });
@@ -1500,23 +1713,35 @@ function ltRenderAllSignalBoard(results){
 
   root.innerHTML = rows.map(function(r){
     if(r.error){
+      var marketUnavailable = r.status === 502 || r.status === 503;
+      var unavailableMessage = marketUnavailable
+        ? 'Market data unavailable — WAIT' +
+          (r.detail ? ': ' + r.detail : '. Retry when valid market data is available.')
+        : 'Strategy request failed' +
+          (r.status ? ' (HTTP ' + r.status + ')' : '') +
+          ': ' + (r.detail || r.message || 'Unknown request error');
       return '<div class="lt-all-signal-card unavailable">' +
         '<div class="lt-all-signal-symbol">' + ltEsc(r.symbol) + '</div>' +
-        '<div class="lt-all-signal-action">UNAVAILABLE</div>' +
-        '<div class="lt-all-signal-error">Live strategy data unavailable</div>' +
+        '<div class="lt-all-signal-action">WAIT · UNAVAILABLE</div>' +
+        '<div class="lt-all-signal-error">' + ltEsc(unavailableMessage) + '</div>' +
         '</div>';
     }
 
     var strength = r.strength === null ? '--' : r.strength + ' / 100';
     var lead = strongestBuy && strongestBuy.symbol === r.symbol &&
       strongestBuy.action === r.action && strongestBuy.strength === r.strength
-      ? '<div class="lt-all-signal-lead">Highest BUY strength</div>' : '';
+      ? '<div class="lt-all-signal-lead">Highest technical opportunity score</div>' : '';
 
     return '<div class="lt-all-signal-card ' + ltAllSignalClass(r.action) + '">' +
       lead +
       '<div class="lt-all-signal-symbol">' + ltEsc(r.symbol) + '</div>' +
       '<div class="lt-all-signal-action">' + ltEsc(r.action) + '</div>' +
-      '<div class="lt-all-signal-meta">Strength: ' + ltEsc(strength) +
+      (r.entryStatus !== 'PAPER_ENTRY_ALLOWED'
+        ? '<div class="lt-all-signal-meta">ANALYSIS ONLY · Paper entry not approved</div>'
+        : '<div class="lt-all-signal-meta">Paper-entry gate approved</div>') +
+      '<div class="lt-all-signal-meta">Technical opportunity score: ' +
+        ltEsc(r.opportunityScore === null ? '--' : r.opportunityScore + ' / 100') +
+        ' (not win probability)<br>Signal strength: ' + ltEsc(strength) +
         '<br>Risk: ' + ltEsc(r.risk) +
         (r.closed ? ' | Market closed' : '') + '</div>' +
       '<div class="lt-all-signal-prices">' +
@@ -1533,13 +1758,56 @@ function ltRenderAllSignalBoard(results){
   }).join('');
 }
 
+function ltRefreshFnoStockScan(forceRefresh){
+  var root = document.getElementById('lt-fno-stock-movers');
+  var status = document.getElementById('lt-fno-stock-scan-status');
+  if(!root || root.dataset.loading === '1') return Promise.resolve();
+  root.dataset.loading = '1';
+  if(status) status.textContent = 'Scanning broker-verified NSE F&O cash quotes...';
+  return fetch('/api/market/fno-stock-scan'+(forceRefresh ? '?force_refresh=true' : ''), {cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(data){
+      var rows = Array.isArray(data.rows) ? data.rows.filter(function(x){return x && x.available && Number.isFinite(Number(x.change_percent));}) : [];
+      var gainers = rows.slice().sort(function(a,b){return Number(b.change_percent)-Number(a.change_percent);}).slice(0,5);
+      var losers = rows.slice().sort(function(a,b){return Number(a.change_percent)-Number(b.change_percent);}).slice(0,5);
+      function card(row, side){
+        var pct = Number(row.change_percent);
+        var sign = pct > 0 ? '+' : '';
+        var volume = Number(row.trade_volume);
+        var volumeText = row.trade_volume != null && Number.isFinite(volume) && volume > 0 ? ' · Traded vol '+volume.toLocaleString('en-IN',{maximumFractionDigits:0}) : '';
+        var high = Number(row.high), low = Number(row.low);
+        var rangeText = Number.isFinite(high) && high > 0 && Number.isFinite(low) && low > 0 ? ' · Day range ₹'+low.toLocaleString('en-IN',{maximumFractionDigits:2})+'–₹'+high.toLocaleString('en-IN',{maximumFractionDigits:2}) : '';
+        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+rangeText+volumeText+'</div></div>';
+      }
+      var html = '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);">TOP GAINERS</div>';
+      html += gainers.length ? gainers.map(function(r){return card(r,'up');}).join('') : '<div class="lt-all-signals-note">No valid gainers quote</div>';
+      html += '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);margin-top:8px;">TOP DECLINERS</div>';
+      html += losers.length ? losers.map(function(r){return card(r,'down');}).join('') : '<div class="lt-all-signals-note">No valid decliners quote</div>';
+      root.innerHTML = html;
+      if(status) status.textContent = 'Quoted '+Number(data.quoted_count||0)+' / '+Number(data.universe_count||0)+' F&O stocks · Missing '+Number(data.missing_count||0)+' · Observed '+ltEsc(data.observed_at||'time unavailable')+(data.cache_hit ? ' · cached snapshot' : '');
+    })
+    .catch(function(err){
+      root.innerHTML = '<div class="lt-all-signals-note">Stock scan unavailable: '+ltEsc(err.message||err)+'</div>';
+      if(status) status.textContent = 'No stock scan data — no estimates shown.';
+    })
+    .finally(function(){ root.dataset.loading = '0'; });
+}
+
 function ltRefreshAllSignals(forceRefresh, refreshToken){
   var seq = ++ltAllSignalSeq;
+  ltRefreshFnoStockScan(false);
   if(typeof refreshToken === 'undefined'){
     refreshToken = forceRefresh ? String(Date.now()) : '';
   }
 
-  var requests = LT_SIGNAL_SYMBOLS.map(function(sym){
+  // Keep the four index comparison signals, and add only the currently
+  // selected F&O stock. Never fan out requests across the full stock universe.
+  var signalSymbols = LT_SIGNAL_SYMBOLS.slice();
+  if(ltSym && signalSymbols.indexOf(ltSym) === -1){
+    signalSymbols.push(ltSym);
+  }
+
+  var requests = signalSymbols.map(function(sym){
     var url = '/api/strategy/recommend/' + sym;
 
     if(refreshToken){
@@ -1548,14 +1816,21 @@ function ltRefreshAllSignals(forceRefresh, refreshToken){
 
     return fetch(url, {cache:'no-store'})
       .then(function(r){
-        if(!r.ok) throw new Error('HTTP '+r.status);
+        if(!r.ok){
+          var err = new Error('HTTP '+r.status);
+          err.status = r.status;
+          return r.json().catch(function(){return {};}).then(function(payload){
+            err.detail = payload && (payload.detail || payload.error);
+            throw err;
+          });
+        }
         return r.json();
       })
       .then(function(data){
         return {symbol:sym, data:data};
       })
       .catch(function(err){
-        return {symbol:sym, error:String(err.message || err)};
+        return {symbol:sym, error:String(err.message || err), status:err.status || null, detail:err.detail || ''};
       });
   });
 
@@ -1632,12 +1907,72 @@ function pad2(n){ return n < 10 ? '0'+n : ''+n; }
 setInterval(ltClock, 1000);
 ltClock();
 
+// Fetch the broker-master-backed F&O universe once; do not poll all stocks.
+var ltWatchSymbols=[];
+function ltRenderWatchlist(filter){
+  var list=document.getElementById('lt-watchlist-items');
+  if(!list) return;
+  var q=String(filter||'').trim().toUpperCase();
+  list.textContent='';
+  var visible=ltWatchSymbols.filter(function(sym){return !q || sym.indexOf(q)!==-1;});
+  if(!visible.length){
+    list.textContent=ltWatchSymbols.length?'No matching symbols':'Verified index symbols unavailable';
+    return;
+  }
+  visible.forEach(function(sym){
+    var chip=document.createElement('button');
+    chip.type='button'; chip.className='lt-watch-chip';
+    chip.dataset.watchSym=sym; chip.textContent=sym;
+    chip.setAttribute('aria-pressed',sym===ltSym?'true':'false');
+    chip.addEventListener('click',function(){ltSetSym(null,sym);});
+    list.appendChild(chip);
+  });
+  ltUpdateWatchlistSelection();
+}
+var watchSearch=document.getElementById('lt-watch-search');
+if(watchSearch) watchSearch.addEventListener('input',function(){ltRenderWatchlist(this.value);});
+fetch('/api/market/symbols').then(function(r){
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  return r.json();
+}).then(function(u){
+  if(!u || !Array.isArray(u.indices)) throw new Error('Invalid symbol universe payload');
+  var indices=u.indices.map(function(x){return String(x||'').trim().toUpperCase();}).filter(Boolean);
+  var stocks=Array.isArray(u.stocks)?u.stocks.map(function(x){return String(x||'').trim().toUpperCase();}).filter(Boolean):[];
+  ltWatchSymbols=Array.from(new Set(indices.concat(stocks)));
+  var sel=document.getElementById('lt-stock-select');
+  if(sel && u.stocks_available===true){
+    stocks.forEach(function(sym){
+      var opt=document.createElement('option'); opt.value=sym; opt.textContent=sym; sel.appendChild(opt);
+    });
+  }
+  var count=document.getElementById('lt-watch-count');
+  if(count) count.textContent=ltWatchSymbols.length+' verified symbols'+(u.stocks_available===true?'':' · indices only');
+  ltRenderWatchlist(watchSearch?watchSearch.value:'');
+}).catch(function(){
+  var list=document.getElementById('lt-watchlist-items');
+  var count=document.getElementById('lt-watch-count');
+  if(list) list.textContent='Broker-verified symbols unavailable';
+  if(count) count.textContent='Unavailable';
+});
+
+function ltUpdateWatchlistSelection(){
+  document.querySelectorAll('[data-watch-sym]').forEach(function(chip){
+    var active=chip.dataset.watchSym===String(ltSym||'').toUpperCase();
+    chip.classList.toggle('active',active);
+    chip.setAttribute('aria-pressed',active?'true':'false');
+  });
+}
+
 // ── Symbol selector ──
 function ltSetSym(btn, sym){
   document.querySelectorAll('.lt-sym-btn').forEach(function(b){ b.classList.remove('active'); });
-  btn.classList.add('active');
+  if(btn) btn.classList.add('active');
+  var stockSelect = document.getElementById('lt-stock-select');
+  if(stockSelect && stockSelect.value !== sym) stockSelect.value = '';
   ltSym = sym;
+  ltUpdateWatchlistSelection();
   document.getElementById('lt-sym-name').textContent = sym === 'NIFTY' ? 'NIFTY 50' : sym;
+  ltLoadSignalHistory();
   // SYMBOL_SWITCH_QUEUE_FIX: if a refresh is already running, its old
   // response must not remain visible after the selected symbol changes.
   ltRefresh();
@@ -1660,13 +1995,66 @@ function ltUpdateStatus(){
 
       var mkt = document.getElementById('lt-status-market');
       mkt.className = 'lt-live-dot ' + (s.market_open ? 'live' : 'unavail');
-      mkt.textContent = s.market_open ? '● Market Open' : '● Market Closed';
+      mkt.textContent = s.market_open ? '● Cash Open' : '● Cash Closed';
+      var derivatives = document.getElementById('lt-status-derivatives');
+      derivatives.className = 'lt-live-dot ' + (s.derivatives_chain_open ? 'live' : 'unavail');
+      derivatives.textContent = s.derivatives_chain_open ? '● Derivatives Open' : '● Derivatives Closed';
+      var checked = document.getElementById('lt-status-checked');
+      if(checked) checked.textContent = 'Status check ' + new Date().toLocaleTimeString('en-IN',{hour12:false});
     })
     .catch(function(){
-      ['lt-status-ai','lt-status-angel','lt-status-market'].forEach(function(id){
+      ['lt-status-ai','lt-status-angel','lt-status-market','lt-status-derivatives'].forEach(function(id){
         var el = document.getElementById(id);
         el.className = 'lt-live-dot unavail';
       });
+      var checked = document.getElementById('lt-status-checked');
+      if(checked) checked.textContent = 'Status check failed';
+    });
+}
+
+
+function ltLoadSignalHistory(){
+  var sym = String(ltSym || 'NIFTY').toUpperCase();
+  var title = document.getElementById('lt-history-symbol');
+  var root = document.getElementById('lt-signal-history');
+  if(!root) return;
+  if(title) title.textContent = sym;
+  root.innerHTML = '<div class="lt-history-empty">Loading ' + ltEsc(sym) + ' history…</div>';
+  fetch('/api/strategy/history/' + encodeURIComponent(sym), {cache:'no-store'})
+    .then(function(r){
+      if(!r.ok){
+        var err = new Error('HTTP ' + r.status);
+        err.status = r.status;
+        return r.json().catch(function(){return {};}).then(function(payload){
+          err.detail = payload && (payload.detail || payload.error);
+          throw err;
+        });
+      }
+      return r.json();
+    })
+    .then(function(payload){
+      if(sym !== String(ltSym || 'NIFTY').toUpperCase()) return;
+      var rows = Array.isArray(payload.history) ? payload.history.slice(0,5) : [];
+      if(!rows.length){
+        root.innerHTML = '<div class="lt-history-empty">No persisted signal events for ' + ltEsc(sym) + ' yet.</div>';
+        return;
+      }
+      root.innerHTML = rows.map(function(item){
+        var action = String(item.strategy || 'WAIT').toUpperCase();
+        var stamp = [item.date || '', item.timestamp || ''].filter(Boolean).join(' · ');
+        var meta = [stamp, item.market_state || 'Market state unavailable', item.spot ? ('Spot ' + Number(item.spot).toLocaleString('en-IN')) : 'Spot unavailable'].join(' · ');
+        var reversal = item.reversal ? (' · ' + (item.reversal_type || 'REVERSAL')) : '';
+        var reasons = Array.isArray(item.reasons) ? item.reasons.slice(0,2).map(function(x){return String(x);}).join(' · ') : '';
+        var detail = meta + (reasons ? ' · ' + reasons : '');
+        return '<div class="lt-history-row"><div><div class="lt-history-main">' + ltEsc(action + reversal) + '</div><div class="lt-history-meta">' + ltEsc(detail) + '</div></div><div class="lt-history-score">Score ' + ltEsc(item.score == null ? '--' : item.score) + '<br>Conf. ' + ltEsc(item.confidence == null ? '--' : item.confidence) + '</div></div>';
+      }).join('');
+    })
+    .catch(function(err){
+      if(sym !== String(ltSym || 'NIFTY').toUpperCase()) return;
+      var reason = (err.status ? 'HTTP ' + err.status : 'Request failed') +
+        (err.detail ? ': ' + err.detail : '');
+      root.innerHTML = '<div class="lt-history-empty">Signal history unavailable — ' +
+        ltEsc(reason) + '. Retry when backend storage is ready.</div>';
     });
 }
 
@@ -1917,7 +2305,7 @@ function ltRefresh(forceRefresh){
 
       ltLastAI = d;
       ltRenderTamil(d);
-      ltRenderReasons(d);
+      ltRenderReasons(Object.assign({}, d, ltLastData || {}));
       ltRenderAdvanced(d);
       ltRenderTimeframes(d);
       ltRenderAtmIv(d);
@@ -1998,9 +2386,29 @@ function ltRenderSignal(d){
       ? 'Lifecycle: HOLD CALL BIAS - context only; not a fresh entry'
       : holdPutBias
         ? 'Lifecycle: HOLD PUT BIAS - context only; not a fresh entry'
-        : lifecycle.startsWith('WATCH_')
-          ? 'Lifecycle: ' + lifecycle.replace(/_/g, ' ') + ' - awaiting confirmation'
-          : '';
+        : lifecycle === 'CONFIRMED_CALL'
+          ? 'Lifecycle: CONFIRMED CALL - entry gate still applies'
+          : lifecycle === 'CONFIRMED_PUT'
+            ? 'Lifecycle: CONFIRMED PUT - entry gate still applies'
+            : lifecycle === 'WAIT'
+              ? 'Lifecycle: WAIT - fresh entry not authorized'
+              : lifecycle.startsWith('WATCH_')
+                ? 'Lifecycle: ' + lifecycle.replace(/_/g, ' ') + ' - awaiting confirmation'
+                : '';
+
+    var candidate = String(d.signal_candidate || '').toUpperCase();
+    var confirmations = Number(d.signal_confirmations);
+    var reversalConfirmations = Number(d.signal_reversal_confirmations);
+    if(lifecycleText && candidate && candidate !== 'NONE'){
+      lifecycleText += ' | Candidate: ' + candidate;
+    }
+    if(lifecycleText && Number.isFinite(confirmations)){
+      lifecycleText += ' | Confirmations: ' + confirmations;
+    }
+    if(lifecycleText && Number.isFinite(reversalConfirmations) &&
+       reversalConfirmations > 0){
+      lifecycleText += ' | Reversal confirmations: ' + reversalConfirmations;
+    }
     lifecycleEl.textContent = lifecycleText;
     lifecycleEl.style.display = lifecycleText ? 'block' : 'none';
   }
@@ -2047,9 +2455,11 @@ function ltRenderSignal(d){
   risk.textContent = rl;
   risk.style.color = rl==='LOW'?'var(--lt-green)':rl==='HIGH'||rl==='EXTREME'?'var(--lt-red)':'var(--lt-yellow)';
 
+  // Opportunity display is analysis-only unless the separate entry gate approves it.
+  // Keep d.strikes untouched for paper-entry/order-form consumers.
   // Option box
   var tl = d.v2_trade_levels;
-  var strikes = d.strikes || [];
+  var strikes = Array.isArray(d.opportunity_strikes) ? d.opportunity_strikes : (d.strikes || []);
   var expectedOptionType = best.endsWith('CE') ? 'CE'
     : best.endsWith('PE') ? 'PE' : null;
   var firstStrike = expectedOptionType
@@ -2077,6 +2487,9 @@ function ltRenderSignal(d){
   // levels. Now SELL CE/PE renders the same levels box as BUY (entry/SL/
   // target field names are shared across buy and sell trade levels).
   var isTradeSignal = (best==='BUY CE'||best==='BUY PE'||best==='SELL CE'||best==='SELL PE');
+  if(isTradeSignal && d.fresh_entry_allowed !== true){
+    label.textContent += ' · ANALYSIS ONLY';
+  }
 
   if(isTradeSignal && (tl || firstStrike)){
     optBox.style.display = '';
@@ -2096,7 +2509,7 @@ function ltRenderSignal(d){
     // Quick-track button: signal suggestion → position monitor
     var trackBtn = document.getElementById('lt-track-btn');
 
-    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1){
+    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1 && d.fresh_entry_allowed === true && d.opportunity_entry_status !== 'ANALYSIS_ONLY'){
 
       // Final backend strategy/action is the source of truth.
       // Lifecycle / preferred_side alone must not decide BUY vs SELL.
@@ -2199,8 +2612,17 @@ function ltRenderSignal(d){
         sr = d.market_regime.reasons_ta;
       if(!sr.length && d.market_regime && Array.isArray(d.market_regime.reasons))
         sr = d.market_regime.reasons;
-      var waitR = d.wait_reasons || [];
-      var lines = sr.concat(waitR).slice(0,4);
+      var gateReason = (d.v3_gate && d.v3_gate.reason) ||
+        (d.entry_gate && d.entry_gate.reason) || '';
+      var actionReason = String(d.action_label || '');
+      actionReason = actionReason.replace(/^(?:WAIT|NO TRADE)\s*[—:-]\s*/i, '');
+      if(/^(WAIT FOR CONFIRMATION|WAIT)$/i.test(actionReason)) actionReason = '';
+      var waitR = Array.isArray(d.wait_reasons) ? d.wait_reasons : [];
+      var lines = waitR.concat(sr, [actionReason, gateReason])
+        .map(function(x){ return String(x == null ? '' : x).trim(); })
+        .filter(function(x, i, a){
+          return x && a.indexOf(x) === i;
+        }).slice(0,4);
       if(!lines.length) lines = ['Direction confirmation-க்கு காத்திருக்கவும்'];
       trigs.innerHTML = lines.map(function(r){
         return '<div class="lt-trigger-row">→ <span>' + ltEsc(r) + '</span></div>';
@@ -2507,7 +2929,31 @@ function ltRenderReasons(d){
     d.fresh_entry_allowed === false ||
     entryGate.fresh_entry_allowed === false;
   if(freshEntryBlocked){
-    el.innerHTML = '<div class="lt-reason-row"><span class="lt-reason-icon">&#9898;</span><span class="lt-reason-text">No fresh entry is authorized. Directional factors are hidden until the signal and entry gates confirm a new setup.</span></div>';
+    var gateReason = (d.v3_gate && d.v3_gate.reason) ||
+      (d.entry_gate && d.entry_gate.reason) || '';
+    var actionReason = String(d.action_label || '');
+    actionReason = actionReason.replace(/^(?:WAIT|NO TRADE)\s*[—:-]\s*/i, '');
+    if(/^(WAIT FOR CONFIRMATION|WAIT)$/i.test(actionReason)) actionReason = '';
+    var blockedReasons = []
+      .concat(Array.isArray(d.wait_reasons) ? d.wait_reasons : [])
+      .concat(Array.isArray(d.market_regime_reasons_ta) ? d.market_regime_reasons_ta : [])
+      .concat(d.market_regime_no_trade_reason_ta ? [d.market_regime_no_trade_reason_ta] : [])
+      .concat(d.market_regime_no_trade_reason ? [d.market_regime_no_trade_reason] : [])
+      .concat(Array.isArray(d.all_reasons) ? d.all_reasons : [])
+      .concat(Array.isArray(d.reasons) ? d.reasons : [])
+      .concat(d.reason ? [d.reason] : [])
+      .concat([actionReason, gateReason])
+      .map(function(x){ return String(x == null ? '' : x).trim(); })
+      .filter(function(x, i, a){ return x && a.indexOf(x) === i; })
+      .slice(0,4);
+
+    var blockedHtml = '<div class="lt-reason-row"><span class="lt-reason-icon">&#9898;</span><span class="lt-reason-text">புதிய Entry அனுமதிக்கப்படவில்லை. Directional factors fresh-entry signal ஆகக் காட்டப்படவில்லை.</span></div>';
+    blockedReasons.forEach(function(r){
+      blockedHtml += '<div class="lt-reason-row">' +
+        '<span class="lt-reason-icon">&#9888;</span>' +
+        '<span class="lt-reason-text">' + ltEsc(r) + '</span></div>';
+    });
+    el.innerHTML = blockedHtml;
     return;
   }
 
@@ -3134,7 +3580,101 @@ ltFastSpotRefresh();
 ltFastSpotInterval = setInterval(ltFastSpotRefresh, 1000);
 
 // Initial load
+ltLoadSignalHistory();
 ltRefresh();
+
+// DAILY_CLOSING_REPORT_READONLY_UI
+function ltLoadDailyClosingReport(){
+  var host = document.getElementById('lt-daily-report-content');
+  var dateHost = document.getElementById('lt-daily-report-date');
+  if(!host || !dateHost) return;
+
+  fetch('/api/dashboard/daily-closing-report', {cache:'no-store'})
+    .then(function(r){
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function(payload){
+      host.textContent = '';
+      if(!payload || !payload.available || !payload.report){
+        dateHost.textContent = 'Not generated yet';
+        host.textContent = 'இன்றைய Closing Report இன்னும் உருவாக்கப்படவில்லை.';
+        return;
+      }
+
+      var report = payload.report;
+      dateHost.textContent = 'Date: ' + (report.report_date_ist || '--');
+      var generated = document.createElement('div');
+      generated.style.cssText = 'font-size:11px;color:var(--lt-text3);margin-bottom:10px;';
+      generated.textContent = 'Generated: ' + (report.generated_at_ist || payload.timestamp || '--') + ' IST';
+      host.appendChild(generated);
+
+      var bestCall = report.historical_best_call || {};
+      var bestPanel = document.createElement('div');
+      bestPanel.style.cssText = 'padding:10px;margin-bottom:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+      var bestTitle = document.createElement('strong');
+      bestTitle.textContent = 'Historical Best Call · Paper Outcomes (not a live signal)';
+      bestPanel.appendChild(bestTitle);
+      var bestText = document.createElement('div');
+      bestText.style.cssText = 'margin-top:6px;color:var(--lt-text2);';
+      if(bestCall.status === 'available' && bestCall.best){
+        var winner = bestCall.best;
+        bestText.textContent = winner.symbol + ' · ' + winner.action + ' · Net accuracy ' + winner.net_accuracy_pct + '% · Samples ' + winner.sample_count + ' · Avg net return ' + winner.average_net_return_pct + '%';
+      } else {
+        bestText.textContent = 'போதுமான matured, risk-approved option paper outcomes இல்லை. தரவரிசை காட்டப்படவில்லை.';
+      }
+      bestPanel.appendChild(bestText);
+      var bestBasis = document.createElement('div');
+      bestBasis.style.cssText = 'font-size:11px;margin-top:5px;color:var(--lt-text3);';
+      bestBasis.textContent = 'Minimum ' + (bestCall.minimum_samples_per_symbol_action || 5) + ' matured samples per symbol/action; estimated round-trip costs deducted.';
+      bestPanel.appendChild(bestBasis);
+      host.appendChild(bestPanel);
+
+      var grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;';
+      var symbols = report.symbols || {};
+      ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'].forEach(function(symbol){
+        var item = symbols[symbol] || {};
+        var study = item.session_study || {};
+        var closing = study.closing_window || {};
+        var ledger = item.ledger_performance || {};
+        var grading = (ledger.spot_direction || {}).grading || {};
+
+        var card = document.createElement('div');
+        card.style.cssText = 'padding:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+        var heading = document.createElement('strong');
+        heading.textContent = symbol + ' · ' + (item.status || 'no data').toUpperCase();
+        heading.style.cssText = 'display:block;margin-bottom:7px;color:var(--lt-text);';
+        card.appendChild(heading);
+
+        function metric(label, value){
+          var line = document.createElement('div');
+          line.style.cssText = 'display:flex;justify-content:space-between;gap:8px;margin:4px 0;';
+          var left = document.createElement('span');
+          left.textContent = label;
+          var right = document.createElement('strong');
+          right.textContent = value;
+          line.appendChild(left);
+          line.appendChild(right);
+          card.appendChild(line);
+        }
+
+        metric('Study days', study.market_days == null ? '--' : String(study.market_days));
+        metric('Closing coverage', closing.coverage_pct == null ? '--' : closing.coverage_pct + '%');
+        metric('Actionable episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
+        metric('Matured / Pending', (ledger.matured_rows == null ? '--' : ledger.matured_rows) + ' / ' + (ledger.pending_rows == null ? '--' : ledger.pending_rows));
+        metric('Spot direction accuracy', grading.accuracy_pct == null ? 'N/A' : grading.accuracy_pct + '%');
+        grid.appendChild(card);
+      });
+      host.appendChild(grid);
+    })
+    .catch(function(){
+      dateHost.textContent = 'Report unavailable';
+      host.textContent = 'Closing Report-ஐ இப்போது பெற முடியவில்லை. பின்னர் refresh செய்யவும்.';
+    });
+}
+ltLoadDailyClosingReport();
+
 </script>
 
 {% endblock %}

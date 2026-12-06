@@ -115,12 +115,12 @@ async def paper_stats(symbol: Optional[str] = None):
     100+ trades பிறகு win probability estimates கிடைக்கும்.
     """
     stats     = await get_paper_trade_stats(symbol)
-    daily_pnl = await get_daily_pnl()
+    daily_pnl = await get_daily_pnl(symbol)
     stats["daily_pnl"] = round(daily_pnl, 2)
     return stats
 
 
 @router.get("/daily-pnl", response_model=DailyPnlResponse)
-async def daily_pnl_endpoint():
-    pnl = await get_daily_pnl()
+async def daily_pnl_endpoint(symbol: Optional[str] = None):
+    pnl = await get_daily_pnl(symbol)
     return {"daily_pnl": round(pnl, 2)}

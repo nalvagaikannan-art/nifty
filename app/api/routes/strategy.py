@@ -14,6 +14,7 @@ from app.services.market_analyzer import MarketAnalyzer
 from app.services.ai_engine import AIEngine
 from app.services.strategy_engine import generate_option_strategy, generate_price_levels
 from app.services.strategy_history import record_daily_signal_ledger
+from app.services.opportunity_ledger import record_opportunity
 from app.services.strategy_history import (
     record_signal, get_history, load_signal_state, save_signal_state,
     record_signal_persistent, get_history_persistent,
@@ -55,9 +56,9 @@ _LIFECYCLE_LOCK = asyncio.Lock()
 # V3 fresh-entry gates retain confirmation and expiry-risk requirements.
 # Normalized confluence score affects trade confidence; it is not a standalone veto.
 ENTRY_MIN_SIGNAL_STRENGTH = 55
-ENTRY_MIN_AGREEMENT = 3
+ENTRY_MIN_AGREEMENT = 5
 EXPIRY_DAY_MIN_SIGNAL_STRENGTH = 65
-EXPIRY_DAY_MIN_AGREEMENT = 4
+EXPIRY_DAY_MIN_AGREEMENT = 6
 EXPIRY_DAY_MIN_ADX = 20
 
 
@@ -91,7 +92,7 @@ def _forward_paper_capture_eligible(
         fresh_entry_allowed is True
         and not action_blocked
         and lifecycle_state in {"CONFIRMED_CALL", "CONFIRMED_PUT"}
-        and action in {"BUY CE", "BUY PE", "SELL CE", "SELL PE"}
+        and action in {"BUY CE", "BUY PE"}
         and signal_action == action
     )
 
@@ -1248,6 +1249,7 @@ async def strike_recommendation(
     cache_bust: str = "",
     analyzer: MarketAnalyzer = Depends(get_analyzer),
     ai: AIEngine = Depends(get_ai_engine),
+    _capture_only: bool = Depends(lambda: False),
 ):
     """
     Phase 1 Strategy Engine:
@@ -1270,7 +1272,7 @@ async def strike_recommendation(
             cache_bust=cache_bust,
         )
     except MarketDataError as e:
-        raise HTTPException(502, detail=f"Market data unavailable: {e}")
+        raise HTTPException(503, detail=f"Market data unavailable: {e}")
 
     dec        = market_data.get("decision", {})
     # Preserve overview-level derived values before lifecycle mutation.
@@ -1371,6 +1373,11 @@ async def strike_recommendation(
     v3_gate = final_action["v3_gate"]
     iv_info = final_action["iv_info"]
     whipsaw_result = final_action["whipsaw_result"]
+
+    # Preserve the scored candidate before the independent entry gate can
+    # convert the display/action to WAIT. This is analysis-only evidence.
+    opportunity_candidate = str(best or "WAIT").upper().strip()
+    opportunity_score = best_score
 
     signal_strength = dec.get("signal_strength", dec.get("confidence", 0))
     market_bias = dec.get("market_bias", "Sideways")
@@ -1593,6 +1600,52 @@ async def strike_recommendation(
     v3_gate["risk_allowed"] = _risk_approved
     v3_gate["fresh_entry_allowed"] = fresh_entry_allowed
 
+    # Capture every scored directional option opportunity independently of
+    # whether current entry-risk authority approves a paper entry.
+    if opportunity_candidate in ("BUY CE", "BUY PE", "SELL CE", "SELL PE"):
+        _opportunity_side = "CALL" if opportunity_candidate.endswith("CE") else "PUT"
+        _opportunity_spot = market_data.get("spot") or {}
+        if not isinstance(_opportunity_spot, dict):
+            _opportunity_spot = {}
+        await record_opportunity(
+            timestamp=market_data.get("timestamp"),
+            exchange="BSE" if symbol.upper() == "SENSEX" else "NSE",
+            segment="INDEX_OPTIONS",
+            symbol=symbol,
+            instrument_type="INDEX_OPTION",
+            direction=_opportunity_side,
+            opportunity_action=opportunity_candidate,
+            quality_score=opportunity_score,
+            confidence=signal_strength,
+            reference_price=spot,
+            expiry=expiry,
+            lifecycle=lifecycle_state,
+            risk_status="APPROVED" if fresh_entry_allowed else "DENIED",
+            risk_reason=None if fresh_entry_allowed else (
+                v3_gate.get("reason") or _entry_risk_result.get("assessment_error")
+                or "Entry-risk authority did not approve a fresh paper entry"
+            ),
+            data_source=_opportunity_spot.get("data_source")
+                or market_data.get("technical_data_source"),
+            data_quality={
+                "market_open": _opportunity_spot.get("market_open") is True,
+                "spot_stale": bool(_opportunity_spot.get("stale", False)),
+                "spot_timestamp": _opportunity_spot.get("timestamp"),
+                "technical_data_source": market_data.get("technical_data_source"),
+            },
+            evidence={
+                "candidate_scores": candidates,
+                "confluence": confluence,
+                "regime": regime,
+                "v3_gate": v3_gate,
+                "market_snapshot_timestamp": market_data.get("timestamp"),
+            },
+            invalidation={
+                "entry_risk_reason": v3_gate.get("reason"),
+                "hard_gated": bool(dec.get("hard_gated", False)),
+            },
+        )
+
     if (
         lifecycle_state in ("CONFIRMED_CALL", "CONFIRMED_PUT")
         and best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE")
@@ -1613,6 +1666,23 @@ async def strike_recommendation(
 
     # ── WAIT state ────────────────────────────────────────────────────────
     if best == "WAIT":
+        if _capture_only is True:
+            persistent_state.update({
+                "symbol": symbol.upper(),
+                "strategy": "WAIT",
+                "strategy_score": candidates.get("WAIT", 0),
+            })
+            await save_signal_state(persistent_state)
+            return {
+                "symbol": symbol.upper(),
+                "best_strategy": "WAIT",
+                "signal_action": "WAIT",
+                "signal_lifecycle": lifecycle_state,
+                "signal_active_side": lifecycle_active,
+                "market_snapshot_timestamp": market_data.get("timestamp"),
+                "entry_gate": v3_gate,
+                "capture_only": True,
+            }
         wait_reasons = []
         # CLOSED_MARKET_WAIT_REASON_FIX_20260922
         # Do not interpret zero/sentinel technical values as real market
@@ -1823,7 +1893,7 @@ async def strike_recommendation(
     # Permanent evidence capture for actionable signals only.
     # `strikes[0]` is the authoritative selected contract after the final
     # liquidity annotations have been applied. No outcome is calculated here.
-    if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") and strikes:
+    if best in ("BUY CE", "BUY PE") and strikes:
         _ledger_selected = strikes[0]
         _ledger_mtf = market_data.get("multi_timeframe", {}) or {}
         _ledger_signal_action = (
@@ -1976,6 +2046,13 @@ async def strike_recommendation(
                             "delta": _ledger_selected.get("delta"),
                             "theta_per_day": _ledger_selected.get("theta_per_day"),
                         },
+                        "market_regime": {
+                            "regime": str(regime.get("regime", "UNKNOWN")),
+                            "confidence": str(regime.get("confidence", "LOW")),
+                            "no_trade": bool(regime.get("no_trade", False)),
+                            "hard_no_trade": bool(regime.get("hard_no_trade", False)),
+                            "preferred_strategy": str(regime.get("preferred_strategy", "WAIT")),
+                        },
                         "gate": {
                             "fresh_entry_allowed": bool(fresh_entry_allowed),
                             "entry_gate": dict(v3_gate or {}),
@@ -2039,6 +2116,30 @@ async def strike_recommendation(
                 "Daily signal ledger capture failed: %s",
                 _ledger_exc,
             )
+
+    if _capture_only is True:
+        persistent_state.update({
+            "symbol": symbol.upper(),
+            "strategy": best,
+            "strategy_score": best_score,
+        })
+        await save_signal_state(persistent_state)
+        return {
+            "symbol": symbol.upper(),
+            "best_strategy": best,
+            "signal_action": (
+                "WAIT" if action_blocked else
+                _signal_action_for_entry(
+                    best, lifecycle_state, lifecycle_active, fresh_entry_allowed
+                )
+            ),
+            "fresh_entry_allowed": bool(fresh_entry_allowed),
+            "signal_lifecycle": lifecycle_state,
+            "signal_active_side": lifecycle_active,
+            "market_snapshot_timestamp": market_data.get("timestamp"),
+            "entry_gate": v3_gate,
+            "capture_only": True,
+        }
 
     # Price levels + Strategy detail
     # FINAL_ACTION_DETAIL_SYNC_20261001:
@@ -2193,6 +2294,12 @@ async def strike_recommendation(
         "strategy":        dec.get("strategy", ""),
         "strategy_reason": dec.get("strategy_reason", ""),
         "strikes":         strikes if fresh_entry_allowed else [],
+        # Opportunity data is visible for analysis even when entry authority denies a paper entry.
+        # Keep the legacy `strikes` field risk-gated for execution-oriented consumers.
+        "opportunity_action": best if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else "WAIT",
+        "opportunity_strikes": strikes if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else [],
+        "opportunity_entry_status": "PAPER_ENTRY_ALLOWED" if fresh_entry_allowed else "ANALYSIS_ONLY",
+        "opportunity_entry_reason": v3_gate.get("reason") if not fresh_entry_allowed else None,
         "price_levels":    (price_levels) if fresh_entry_allowed else None,
         "strategy_detail": (strategy_detail) if fresh_entry_allowed else None,
         "time_session":    time_info.get("session", ""),
@@ -2260,6 +2367,8 @@ async def strike_recommendation(
                     best, lifecycle_state, lifecycle_active, fresh_entry_allowed
                 )
             ),
+        "fresh_entry_allowed": bool(fresh_entry_allowed),
+        "entry_risk_status": "APPROVED" if fresh_entry_allowed else "ANALYSIS_ONLY",
         "v2_trade_levels":   (v2_trade_levels) if fresh_entry_allowed else None,
         "v2_risk":           (v2_risk) if fresh_entry_allowed else None,
         "entry_risk_authority": _entry_risk_authority,
