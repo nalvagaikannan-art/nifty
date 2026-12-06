@@ -11,6 +11,7 @@ on:
       - qa/cas2-expiry-aware-market-session-20261205
   pull_request:
     branches:
+      - v2-institutional-upgrade
       - nifty-pro-qa
       - unified-app-worktree
       - qa/integration-merge-candidate-20261204
