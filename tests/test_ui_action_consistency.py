@@ -63,7 +63,7 @@ def test_dashboard_wait_and_blocked_reasons_use_strategy_gate_reason():
 def test_dashboard_blocked_reasons_do_not_expose_directional_factors():
     page = Path("app/templates/dashboard.html").read_text(encoding="utf-8")
     start = page.index("function ltRenderReasons(d)")
-    end = page.index("\\nfunction ltRenderTamil", start)
+    end = page.index("\nfunction ltRenderTamil", start)
     fn = page[start:end]
     blocked = fn[fn.index("if(freshEntryBlocked)"):fn.index("var cf = d.confluence")]
     assert "Directional factors are hidden" not in blocked
@@ -74,7 +74,7 @@ def test_dashboard_blocked_reasons_do_not_expose_directional_factors():
 def test_dashboard_entry_safety_semantics_remain_intact():
     page = Path("app/templates/dashboard.html").read_text(encoding="utf-8")
     start = page.index("function ltEffectiveStrategy(d)")
-    end = page.index("\\nfunction ltRenderSignal", start)
+    end = page.index("\nfunction ltRenderSignal", start)
     fn = page[start:end]
     for token in (
         "lifecycle.startsWith('HOLD_CALL')",
@@ -96,7 +96,7 @@ def test_dashboard_specific_wait_reasons_precede_generic_gate_fallback():
     assert wait_box.index("waitR.concat") < wait_box.index("gateReason")
 
     start = page.index("function ltRenderReasons(d)")
-    end = page.index("\\nfunction ltRenderTamil", start)
+    end = page.index("\nfunction ltRenderTamil", start)
     blocked = page[start:end]
     array_start = blocked.index("var blockedReasons = []")
     array_end = blocked.index(".concat([actionReason, gateReason])", array_start)
@@ -130,7 +130,7 @@ def test_dashboard_wait_and_blocked_reasons_use_strategy_gate_reason():
 def test_dashboard_blocked_reasons_do_not_expose_directional_factors():
     page = Path("app/templates/dashboard.html").read_text(encoding="utf-8")
     start = page.index("function ltRenderReasons(d)")
-    end = page.index("\\nfunction ltRenderTamil", start)
+    end = page.index("\nfunction ltRenderTamil", start)
     fn = page[start:end]
     blocked = fn[fn.index("if(freshEntryBlocked)"):fn.index("var cf = d.confluence")]
     assert "Directional factors are hidden" not in blocked
@@ -141,7 +141,7 @@ def test_dashboard_blocked_reasons_do_not_expose_directional_factors():
 def test_dashboard_entry_safety_semantics_remain_intact():
     page = Path("app/templates/dashboard.html").read_text(encoding="utf-8")
     start = page.index("function ltEffectiveStrategy(d)")
-    end = page.index("\\nfunction ltRenderSignal", start)
+    end = page.index("\nfunction ltRenderSignal", start)
     fn = page[start:end]
     for token in (
         "lifecycle.startsWith('HOLD_CALL')",
@@ -163,7 +163,7 @@ def test_dashboard_specific_wait_reasons_precede_generic_gate_fallback():
     assert wait_box.index("waitR.concat") < wait_box.index("gateReason")
 
     start = page.index("function ltRenderReasons(d)")
-    end = page.index("\\nfunction ltRenderTamil", start)
+    end = page.index("\nfunction ltRenderTamil", start)
     blocked = page[start:end]
     array_start = blocked.index("var blockedReasons = []")
     array_end = blocked.index(".concat([actionReason, gateReason])", array_start)
