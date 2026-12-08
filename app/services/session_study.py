@@ -16,6 +16,7 @@ from app.services.ledger_performance import (
     _trade_return,
 )
 from app.utils.helpers import now_utc_naive
+from app.utils.market_session import derivative_session_close_ist
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -78,6 +79,36 @@ def _nearest_price(
 
     candidates.sort(key=lambda x: x[0])
     return candidates[0][1]
+
+
+def _option_exit_reference_ist(session_date, symbol, expiry):
+    """Return the contract-aware option exit reference and hard close.
+
+    Before CAS 2.0 and for an expiring index contract, the reference is
+    15:30. Non-expiring index contracts use 15:40, with all quotes capped at
+    the contract's 15:45 close. Unknown expiry fails closed via the shared
+    market-session helper.
+    """
+    close_time = derivative_session_close_ist(
+        session_date, symbol=symbol, expiry=expiry, derivative_type="index"
+    )
+    reference_time = min(EXIT_1540, close_time)
+    return (
+        datetime.combine(session_date, reference_time, tzinfo=IST),
+        datetime.combine(session_date, close_time, tzinfo=IST),
+    )
+
+
+def _option_exit_price(series, session_date, symbol, expiry):
+    reference, contract_close = _option_exit_reference_ist(
+        session_date, symbol, expiry
+    )
+    # Never grade a post-close quote as an option exit observation.
+    eligible = [(ts, price) for ts, price in series if ts <= contract_close]
+    price = _nearest_price(
+        eligible, reference, tolerance_minutes=EXIT_TOLERANCE_MINUTES
+    )
+    return price, reference, contract_close
 
 
 def _opening_profile(days: List[dict]) -> Dict:
@@ -389,6 +420,10 @@ async def compute_session_study(
             "confirmations": row.confirmations,
             "technical_data_source": row.technical_data_source,
             "spot_outcome": "no_data",
+            "option_exit_reference_ist": None,
+            "option_contract_close_ist": None,
+            "premium_session_exit_outcome": "no_data",
+            # Compatibility alias; the reference is now contract-specific.
             "premium_1540_outcome": "no_data",
         }
 
@@ -402,7 +437,7 @@ async def compute_session_study(
             item["spot_outcome"] = _outcome_label(grade)
         else:
             today_ist = datetime.now(IST).date()
-            if event_ts.date() == today_ist and datetime.now(IST).time() < EXIT_1540:
+            if event_ts.date() == today_ist and datetime.now(IST).time() < CLOSE_END:
                 item["spot_outcome"] = "pending"
 
         key = (
@@ -412,26 +447,29 @@ async def compute_session_study(
         )
         series = option_map.get(key, [])
 
-        exit_1540 = _nearest_price(
-            series,
-            datetime.combine(event_ts.date(), EXIT_1540, tzinfo=IST),
-            tolerance_minutes=EXIT_TOLERANCE_MINUTES,
+        exit_price, exit_reference, contract_close = _option_exit_price(
+            series, event_ts.date(), row.symbol, row.expiry
         )
+        item["option_exit_reference_ist"] = exit_reference.isoformat()
+        item["option_contract_close_ist"] = contract_close.isoformat()
 
-        if entry_premium and exit_1540:
-            raw = _pct(entry_premium, exit_1540)
+        if entry_premium and exit_price:
+            raw = _pct(entry_premium, exit_price)
             adjusted = _premium_return(row.action, raw)
-            item["premium_1540_raw_return_pct"] = round(raw, 4)
+            item["premium_session_exit_raw_return_pct"] = round(raw, 4)
+            # Preserve the existing premium return field consumed by clients.
             item["premium_action_adjusted_return_pct"] = round(adjusted, 4)
-            item["premium_1540_outcome"] = _outcome_label(
-                _grade_premium(adjusted)
-            )
+            outcome = _outcome_label(_grade_premium(adjusted))
+            item["premium_session_exit_outcome"] = outcome
+            item["premium_1540_outcome"] = outcome
         else:
             now_ist = datetime.now(IST)
-            if (
-                event_ts.date() == now_ist.date()
-                and now_ist.time() < EXIT_1540
-            ):
+            window_end = min(
+                exit_reference + timedelta(minutes=EXIT_TOLERANCE_MINUTES),
+                contract_close,
+            )
+            if event_ts.date() == now_ist.date() and now_ist < window_end:
+                item["premium_session_exit_outcome"] = "pending"
                 item["premium_1540_outcome"] = "pending"
 
         late_calls.append(item)
@@ -458,7 +496,11 @@ async def compute_session_study(
             "late_session_center": "14:40 IST",
             "late_session_tolerance_minutes": LATE_TOLERANCE_MINUTES,
             "session_close_window": "15:20-15:30 IST",
-            "option_exit_window": "15:40 IST ± 10 minutes",
+            "option_exit_window": (
+                "Contract-specific: 15:30 IST for pre-CAS2 or expiring index "
+                "contracts; 15:40 IST for non-expiring index contracts; "
+                "quotes are capped at each contract's official close"
+            ),
         },
         "daily_profiles": daily_profiles,
         "market_days": market_days,
@@ -493,6 +535,10 @@ async def compute_session_study(
             "spot_session_close": _aggregate_outcomes(
                 late_calls, "spot_outcome"
             ),
+            "option_session_exit": _aggregate_outcomes(
+                late_calls, "premium_session_exit_outcome"
+            ),
+            # Backward-compatible summary key for existing dashboard clients.
             "option_1540": _aggregate_outcomes(
                 late_calls, "premium_1540_outcome"
             ),

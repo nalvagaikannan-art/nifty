@@ -3,7 +3,7 @@
 {% block content %}
 <div class="options-page">
   <div class="options-header">
-    <h2>📋 Call Tracker — Signal History &amp; Outcomes</h2>
+    <h2>📋 Call Tracker — வாய்ப்பு, அனுமதி &amp; முடிவுகள்</h2>
     <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center">
       <select id="ct-symbol" aria-label="Symbol">
         <option value="ALL">All 4 symbols</option>
@@ -55,9 +55,29 @@
     <div class="card glass"><h3>Quote data unavailable</h3><div class="price" id="ct-noquote">0</div><div class="sub">Source-matched quotes</div></div>
   </div>
 
+  <div class="card glass" style="margin-bottom:1rem">
+    <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center">
+      <h3>வாய்ப்பு பட்டியல் — ஆய்வு செய்யப்பட்ட Candidates</h3>
+      <span id="opportunity-count" class="sub">Loading...</span>
+    </div>
+    <p class="sub">இங்கு அனுமதி கிடைத்ததும் மறுக்கப்பட்டதும் ஆகிய இருவகை வாய்ப்புகளும் வரும். <b>வாய்ப்பு</b> என்பது சந்தை ஆய்வு; <b>Entry அனுமதி</b> என்பது தனி Risk முடிவு. Quality score தரவரிசை மட்டுமே — வெற்றி சதவீதம் அல்ல. இவை Broker orders, fills அல்லது Paper trades அல்ல.</p>
+    <div class="ct-op-filters" aria-label="வாய்ப்பு பட்டியல் வடிகட்டிகள்">
+      <label>Exchange <select id="op-exchange"><option value="ALL">அனைத்தும்</option><option value="NSE">NSE</option><option value="BSE">BSE</option><option value="MCX">MCX</option></select></label>
+      <label>Segment <select id="op-segment"><option value="ALL">அனைத்தும்</option><option value="INDEX_OPTIONS">Index Options</option><option value="INDEX_OPTION">Index Option</option><option value="COMMODITY_FUTURES">Commodity Futures</option><option value="STOCK_OPTIONS">Stock Options</option><option value="STOCK_FUTURES">Stock Futures</option></select></label>
+      <label>Symbol <input id="op-symbol" type="text" placeholder="எ.கா. NIFTY / GOLD" /></label>
+      <label>Entry அனுமதி <select id="op-risk"><option value="ALL">அனைத்தும்</option><option value="APPROVED">அனுமதி</option><option value="DENIED">மறுக்கப்பட்டது</option><option value="UNASSESSED">மதிப்பிடப்படவில்லை</option></select></label>
+    </div>
+    <div style="overflow-x:auto">
+      <table style="width:100%;min-width:900px;border-collapse:collapse">
+        <thead><tr><th>நேரம் (IST)</th><th>Exchange / Segment</th><th>Symbol / Instrument</th><th>திசை / செயல்</th><th>தரம்</th><th>குறிப்பு விலை</th><th>Entry அனுமதி</th><th>காரணம் / தரவு</th></tr></thead>
+        <tbody id="opportunity-rows"><tr><td colspan="8">Loading opportunities...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
   <div class="card glass">
     <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:center">
-      <h3>Call records &amp; observed outcome path</h3>
+      <h3>Call பதிவுகள் &amp; காணப்பட்ட முடிவுகள்</h3>
       <span id="ct-updated" class="sub">Not yet refreshed</span>
     </div>
     <div style="overflow-x:auto">
@@ -88,6 +108,13 @@
 #ct-rows td{font-size:.9rem}
 #ct-status.error{color:#d66}
 #ct-notification,#ct-refresh{cursor:pointer}
+.ct-op-filters{display:flex;gap:.65rem;flex-wrap:wrap;margin:.8rem 0 1rem;align-items:end}
+.ct-op-filters label{display:grid;gap:.25rem;font-size:.82rem;color:var(--text-secondary,#888)}
+.ct-op-filters select,.ct-op-filters input{min-width:130px;max-width:100%;padding:.55rem;border:1px solid var(--border-color,rgba(128,128,128,.3));border-radius:8px;background:var(--card-bg,transparent);color:inherit}
+#opportunity-rows td,#opportunity-rows th{padding:.65rem .55rem;border-bottom:1px solid var(--border-color,rgba(128,128,128,.25));text-align:left;vertical-align:top}
+#opportunity-rows th{white-space:nowrap}
+#opportunity-rows td{font-size:.9rem}
+@media(max-width:640px){.ct-op-filters>*{flex:1 1 140px}.ct-op-filters input,.ct-op-filters select{width:100%;min-width:0}}
 </style>
 {% endblock %}
 
@@ -97,6 +124,10 @@
   const $symbol = $('#ct-symbol');
   const $days = $('#ct-days');
   const $filter = $('#ct-filter');
+  const $opExchange = $('#op-exchange');
+  const $opSegment = $('#op-segment');
+  const $opSymbol = $('#op-symbol');
+  const $opRisk = $('#op-risk');
   let allCalls = [];
   let requestGeneration = 0;
   let notificationFilterKey = null;
@@ -254,10 +285,54 @@
     });
   }
 
+  function loadOpportunities(days){
+    const params = new URLSearchParams({days:String(days),limit:'200'});
+    if ($opExchange.val() !== 'ALL') params.set('exchange',$opExchange.val());
+    if ($opSegment.val() !== 'ALL') params.set('segment',$opSegment.val());
+    if ($opSymbol.val().trim()) params.set('symbol',$opSymbol.val().trim());
+    if ($opRisk.val() !== 'ALL') params.set('risk_status',$opRisk.val());
+    $.getJSON('/api/accuracy/opportunities?' + params.toString())
+      .done(function(data){
+        const rows = Array.isArray(data.opportunities) ? data.opportunities.slice() : [];
+        rows.sort((a,b) => Number(b.quality_score || 0) - Number(a.quality_score || 0));
+        $('#opportunity-count').text((data.count || 0) + ' candidates · ranked by technical quality');
+        const $body = $('#opportunity-rows').empty();
+        if (!rows.length){
+          $('<tr>').append($('<td colspan="8">').text('இந்தக் காலப்பகுதியில் opportunity பதிவுகள் இல்லை.')).appendTo($body);
+          return;
+        }
+        rows.forEach(function(item){
+          const reason = item.risk_reason || item.data_source || 'No entry-risk reason recorded';
+          const cells = [
+            fmtTime(item.timestamp),
+            item.exchange + ' / ' + item.segment,
+            item.symbol + ' / ' + item.instrument_type,
+            item.direction + ' / ' + item.action,
+            Number(item.quality_score || 0).toFixed(1) + ' / 100',
+            fmtMoney(item.reference_price),
+            item.risk_status,
+            reason
+          ];
+          const $tr = $('<tr>');
+          cells.forEach(value => $('<td>').text(value == null ? '?' : String(value)).appendTo($tr));
+          $tr.appendTo($body);
+        });
+      })
+      .fail(function(xhr){
+        $('#opportunity-count').text('Unavailable');
+        $('#opportunity-rows').empty().append(
+          $('<tr>').append($('<td colspan="8">').text(
+            'Opportunity feed unavailable: ' + (xhr.responseJSON?.detail || ('HTTP ' + xhr.status))
+          ))
+        );
+      });
+  }
+
   function loadTracker(){
     const generation = ++requestGeneration;
     const symbol = $symbol.val();
     const days = $days.val();
+    loadOpportunities(days);
     const filterKey = symbol + '|' + days;
     $('#ct-status').removeClass('error').text('Refreshing saved call history...');
 
@@ -313,6 +388,7 @@
   });
 
   $('#ct-refresh').on('click', loadTracker);
+  $opExchange.add($opSegment).add($opSymbol).add($opRisk).on('change input',function(){loadOpportunities($days.val());});
   $symbol.add($days).on('change', loadTracker);
   $filter.on('change', renderRows);
 

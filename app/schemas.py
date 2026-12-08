@@ -347,6 +347,7 @@ class DashboardStatusResponse(BaseModel):
     ai_providers_available: List[str]
     angel_one_connected: bool
     market_open: bool
+    derivatives_chain_open: bool
     model_config = {"extra": "allow"}
 
 

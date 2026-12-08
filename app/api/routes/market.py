@@ -12,13 +12,16 @@ VALID_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
 VALID_INTERVALS = {"ONE_MINUTE", "THREE_MINUTE", "FIVE_MINUTE", "FIFTEEN_MINUTE", "THIRTY_MINUTE", "ONE_HOUR"}
 
 @router.get("/fno-stock-scan")
-async def fno_stock_scan(angel: AngelOneSession = Depends(get_angel_session)):
+async def fno_stock_scan(
+    force_refresh: bool = Query(False),
+    angel: AngelOneSession = Depends(get_angel_session),
+):
     """Cached Angel One batch quote scan for the verified NSE F&O stock universe.
 
     This is a market-move shortlist, not an options trade recommendation.
     """
     try:
-        return await angel.get_fno_stock_market_scan()
+        return await angel.get_fno_stock_market_scan(cache_ttl=0 if force_refresh else 45)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"F&O stock scan unavailable: {e}")
 

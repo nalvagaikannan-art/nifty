@@ -25,6 +25,8 @@ are logged and skipped — they never crash the loop or block other symbols.
 import asyncio
 import time
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from app.config import settings
 from app.services.market_analyzer import MarketAnalyzer
@@ -36,7 +38,8 @@ from app.services.angel_one import (
 from app.services.ai_engine import AIEngine
 from app.services.history_service import save_market_snapshot
 from app.exceptions import AIProviderError, MarketDataError
-from app.utils.helpers import is_market_hours_ist
+from app.utils.helpers import is_market_hours_ist, NSE_HOLIDAYS
+from app.utils.market_session import derivative_chain_close_ist
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +218,21 @@ async def run_periodic_live_market_snapshots() -> None:
         await asyncio.sleep(LIVE_MARKET_SNAPSHOT_INTERVAL_SEC)
 
 
+IST = ZoneInfo("Asia/Kolkata")
+
+def _is_option_chain_market_hours_ist(now=None):
+    """Mixed-expiry index chains can remain active to the derivatives close."""
+    # Preserve the existing cash-session authority and test overrides.
+    if now is None and is_market_hours_ist():
+        return True
+    now = now.astimezone(IST) if now else datetime.now(IST)
+    if now.weekday() >= 5 or now.date() in NSE_HOLIDAYS.get(now.year, set()):
+        return False
+    market_open = now.replace(hour=9, minute=15, second=0, microsecond=0)
+    close_time = derivative_chain_close_ist(now.date())
+    market_close = now.replace(hour=close_time.hour, minute=close_time.minute, second=0, microsecond=0)
+    return market_open <= now <= market_close
+
 OPTION_CHAIN_SNAPSHOT_ROTATION_INTERVAL_SEC = 15.0
 OPTION_CHAIN_SNAPSHOT_START_DELAY_SEC = 45.0
 OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC = 60.0
@@ -231,7 +249,7 @@ async def _collect_option_chain_snapshot_once(
     symbol: str,
 ) -> bool:
     """Fetch one chain via the shared DataFetcher persistence path."""
-    if not is_market_hours_ist():
+    if not _is_option_chain_market_hours_ist():
         return False
 
     priority_token = set_angel_call_priority(ANGEL_PRIORITY_BACKGROUND)
@@ -287,7 +305,7 @@ async def run_periodic_option_chain_snapshots(
 
     while True:
         try:
-            if not is_market_hours_ist():
+            if not _is_option_chain_market_hours_ist():
                 await asyncio.sleep(OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC)
                 continue
 
@@ -461,7 +479,7 @@ async def run_periodic_paper_capture(analyzer: MarketAnalyzer) -> None:
 
     cycle_index = 0
     while True:
-        if not is_market_hours_ist():
+        if not _is_option_chain_market_hours_ist():
             await asyncio.sleep(PAPER_CAPTURE_CLOSED_RECHECK_SEC)
             continue
 

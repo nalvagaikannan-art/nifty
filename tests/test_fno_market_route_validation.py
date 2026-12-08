@@ -59,3 +59,39 @@ def test_option_chain_rejects_symbol_outside_current_fno_universe():
         asyncio.run(get_option_chain("RELIANCE", fetcher=fetcher))
     assert exc.value.status_code == 400
     assert fetcher.chain_calls == []
+
+
+def test_fno_stock_scan_manual_refresh_bypasses_cache():
+    from app.api.routes.market import fno_stock_scan
+
+    class FakeAngel:
+        def __init__(self):
+            self.cache_ttls = []
+
+        async def get_fno_stock_market_scan(self, cache_ttl=45.0):
+            self.cache_ttls.append(cache_ttl)
+            return {"available": True, "cache_hit": False}
+
+    angel = FakeAngel()
+    result = asyncio.run(fno_stock_scan(force_refresh=True, angel=angel))
+
+    assert result["available"] is True
+    assert angel.cache_ttls == [0]
+
+
+def test_fno_stock_scan_default_keeps_short_cache():
+    from app.api.routes.market import fno_stock_scan
+
+    class FakeAngel:
+        def __init__(self):
+            self.cache_ttls = []
+
+        async def get_fno_stock_market_scan(self, cache_ttl=45.0):
+            self.cache_ttls.append(cache_ttl)
+            return {"available": True, "cache_hit": True}
+
+    angel = FakeAngel()
+    result = asyncio.run(fno_stock_scan(force_refresh=False, angel=angel))
+
+    assert result["available"] is True
+    assert angel.cache_ttls == [45]

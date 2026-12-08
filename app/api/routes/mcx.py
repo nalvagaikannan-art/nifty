@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.deps import get_angel_session
 from app.services.angel_one import AngelOneAuthError, AngelOneError, AngelOneSession
 from app.services.mcx_analysis import analyze_mcx_futures
+from app.services.opportunity_ledger import record_opportunity
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -86,6 +87,46 @@ async def mcx_futures_analysis(
         if resolved_symbols and contract["tradingsymbol"] not in resolved_symbols:
             raise HTTPException(status_code=409, detail="MCX contract changed during data collection; refresh required")
         analysis = analyze_mcx_futures(candles, contract)
+
+        # Persist directional MCX observations independently of broker/order execution.
+        _mcx_action = str(analysis.get("action") or "WAIT").upper()
+        if _mcx_action in ("LONG_FUTURES", "SHORT_FUTURES"):
+            await record_opportunity(
+                timestamp=analysis.get("last_candle_at"),
+                exchange="MCX",
+                segment="COMMODITY_FUTURES",
+                symbol=key,
+                instrument_type=str(contract.get("instrument_type") or "FUTCOM"),
+                instrument_token=contract.get("token"),
+                tradingsymbol=contract.get("tradingsymbol"),
+                direction="LONG" if _mcx_action == "LONG_FUTURES" else "SHORT",
+                opportunity_action="BUY FUTURES" if _mcx_action == "LONG_FUTURES" else "SELL FUTURES",
+                quality_score=0,
+                confidence=0,
+                reference_price=analysis.get("ltp_reference"),
+                expiry=contract.get("expiry"),
+                lifecycle="CONFIRMED" if analysis.get("eligible") else "WATCH",
+                risk_status="UNASSESSED",
+                risk_reason="Technical MCX candidate; separate entry-risk approval is not implemented",
+                data_source=analysis.get("source"),
+                data_quality={
+                    "candle_count": len(candles),
+                    "candle_age_seconds": analysis.get("candle_age_seconds"),
+                    "fresh": bool(analysis.get("eligible")),
+                },
+                evidence={
+                    "rsi14": analysis.get("rsi14"),
+                    "ema9": analysis.get("ema9"),
+                    "ema21": analysis.get("ema21"),
+                    "atr14": analysis.get("atr14"),
+                    "risk_reward": analysis.get("risk_reward"),
+                    "reason": analysis.get("reason"),
+                },
+                invalidation={
+                    "stop_reference": analysis.get("stop_reference"),
+                    "target_reference": analysis.get("target_reference"),
+                },
+            )
         return {
             "exchange": "MCX",
             "commodity": key,
