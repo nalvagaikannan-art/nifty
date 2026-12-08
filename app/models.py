@@ -358,3 +358,83 @@ class ShadowPaperOutcome(Base):
             "target_timestamp", "status",
         ),
     )
+
+class DailyClosingReport(Base):
+    """One immutable observational closing report per IST market date."""
+    __tablename__ = "daily_closing_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_date_ist = Column(String(10), nullable=False, unique=True, index=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+class OpportunityLedger(Base):
+    """Append-only market opportunity observations; never orders or fills."""
+    __tablename__ = "opportunity_ledger"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_key = Column(String, nullable=False, unique=True, index=True)
+    timestamp = Column(DateTime, nullable=False, index=True)
+    exchange = Column(String(16), nullable=False, index=True)
+    segment = Column(String(24), nullable=False, index=True)
+    symbol = Column(String(80), nullable=False, index=True)
+    instrument_type = Column(String(24), nullable=False, default="UNKNOWN")
+    instrument_token = Column(String(80), nullable=True)
+    tradingsymbol = Column(String(100), nullable=True)
+    direction = Column(String(24), nullable=False, index=True)
+    opportunity_action = Column(String(32), nullable=False)
+    quality_score = Column(Float, nullable=False, default=0)
+    confidence = Column(Float, nullable=False, default=0)
+    reference_price = Column(Float, nullable=True)
+    expiry = Column(String(32), nullable=True)
+    strike = Column(Float, nullable=True)
+    option_type = Column(String(8), nullable=True)
+    lifecycle = Column(String(32), nullable=False, default="WATCH")
+    risk_status = Column(String(32), nullable=False, default="UNASSESSED", index=True)
+    risk_reason = Column(Text, nullable=True)
+    data_source = Column(String(120), nullable=True)
+    data_quality = Column(JSON, nullable=True)
+    evidence = Column(JSON, nullable=True)
+    invalidation = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_opportunity_ledger_exchange_symbol_timestamp",
+              "exchange", "symbol", "timestamp"),
+        Index("ix_opportunity_ledger_segment_timestamp",
+              "segment", "timestamp"),
+        Index("ix_opportunity_ledger_action_score",
+              "opportunity_action", "quality_score"),
+    )
+
+
+class FuturesCandle(Base):
+    """Contract-scoped broker OHLCV candles; not exchange tick/trade data."""
+    __tablename__ = "futures_candles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    underlying = Column(String, nullable=False, index=True)
+    exchange = Column(String, nullable=False)
+    tradingsymbol = Column(String, nullable=False)
+    instrument_token = Column(String, nullable=False)
+    expiry = Column(String, nullable=False)
+    interval = Column(String, nullable=False, default="ONE_MINUTE")
+    timestamp = Column(DateTime, nullable=False, index=True)
+    open_price = Column("open", Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    volume = Column(Integer, nullable=False, default=0)
+    data_source = Column(String, nullable=False, default="angel_one_historical_candle")
+    fetched_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "exchange", "instrument_token", "interval", "timestamp",
+            name="uq_futures_candle_contract_interval_timestamp",
+        ),
+        Index(
+            "ix_futures_candles_underlying_timestamp",
+            "underlying", "timestamp",
+        ),
+    )

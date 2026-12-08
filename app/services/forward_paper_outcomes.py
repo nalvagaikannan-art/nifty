@@ -23,6 +23,7 @@ from app.services.call_tracker import (
     _utc_naive,
 )
 from app.utils.expiry import canonical_expiry, expiry_matches
+from app.utils.market_session import cash_session_close_ist
 
 
 OUTCOME_HORIZONS_MINUTES = (5, 10, 15, 30, 60)
@@ -145,6 +146,8 @@ def _eligible(row):
     decision_authority = decision.get("entry_risk_authority")
     action = str(getattr(row, "action", "") or "").strip().upper()
     if action not in {"BUY CE", "BUY PE"}:
+        return False
+    if not canonical_expiry(getattr(row, "expiry", "") or ""):
         return False
 
     return bool(
@@ -281,16 +284,28 @@ def _execution_metrics(action, entry_bid, entry_ask, target_bid, target_ask, lot
     return adjusted_pct, pnl_per_lot
 
 
-def _session_valid(event_ts, horizon_minutes):
-    close_utc = _session_close_utc(event_ts)
+def _session_valid(event_ts, horizon_minutes, ledger_row):
+    close_utc = _session_close_utc(
+        event_ts,
+        symbol=getattr(ledger_row, "symbol", None),
+        expiry=getattr(ledger_row, "expiry", None),
+    )
     local_event = event_ts.replace(tzinfo=timezone.utc).astimezone(IST)
     target_ts = event_ts + timedelta(minutes=horizon_minutes)
 
-    if local_event.time() < dt_time(9, 15) or local_event.time() >= dt_time(15, 30):
-        return False, target_ts, close_utc, "event_outside_nse_session"
+    if local_event.time() < dt_time(9, 15) or event_ts >= close_utc:
+        return False, target_ts, close_utc, "event_outside_derivatives_session"
     if target_ts > close_utc:
         return False, target_ts, close_utc, "target_outside_same_nse_session"
     return True, target_ts, close_utc, None
+
+
+def _cash_close_utc(event_ts):
+    local_event = event_ts.replace(tzinfo=timezone.utc).astimezone(IST)
+    local_close = datetime.combine(
+        local_event.date(), cash_session_close_ist(), tzinfo=IST
+    )
+    return local_close.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _nearest_before_or_after(items, target_ts, event_ts, timestamp_getter):
@@ -325,15 +340,21 @@ def _reset_measurements(outcome, snapshot, capture, row):
 
 
 def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_complete=True):
-    """Grade only observed sampled SL crossings; never infer an actual fill."""
+    """Grade sampled target/SL barriers; never infer an actual fill."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    risk = snapshot.get("risk") if isinstance(snapshot.get("risk"), dict) else {}
     result = {
         "status": "UNAVAILABLE",
         "first_barrier": None,
         "stop_loss_status": "UNAVAILABLE",
         "stop_loss_at": None,
-        "sampled_quote_count": 0,
         "target_status": "UNAVAILABLE",
         "target_reason": "T1_T2_T3_NOT_PERSISTED_IN_ENTRY_SNAPSHOT",
+        "target_levels": {},
+        "target_times": {},
+        "targets_before_stop": [],
+        "targets_after_stop": [],
+        "sampled_quote_count": 0,
         "actual_trade": False,
         "execution_confirmed": False,
         "method": "HORIZON_BOUNDED_SAMPLED_OPTION_QUOTES",
@@ -346,7 +367,12 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
     try:
         action = str(action or "").strip().upper()
         entry = float(entry_price)
-        stop = float((snapshot or {}).get("sl"))
+        raw_stop = snapshot.get("sl")
+        if raw_stop is None or (
+            isinstance(raw_stop, str) and not raw_stop.strip()
+        ):
+            raw_stop = risk.get("sl")
+        stop = float(raw_stop)
     except (TypeError, ValueError):
         result["reason"] = "ENTRY_OR_STOP_LEVEL_MISSING_OR_INVALID"
         return result
@@ -360,14 +386,39 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
             result["reason"] = "BUY_STOP_LEVEL_NOT_BELOW_ENTRY"
             return result
         stop_hit = lambda price: price <= stop
+        target_hit = lambda price, level: price >= level
+        target_order_valid = lambda levels: entry < levels["T1"] < levels["T2"] < levels["T3"]
     elif action in ("SELL CE", "SELL PE"):
         if stop <= entry:
             result["reason"] = "SELL_STOP_LEVEL_NOT_ABOVE_ENTRY"
             return result
         stop_hit = lambda price: price >= stop
+        target_hit = lambda price, level: price <= level
+        target_order_valid = lambda levels: levels["T3"] < levels["T2"] < levels["T1"] < entry
     else:
         result["reason"] = "UNSUPPORTED_ACTION"
         return result
+
+    target_levels = {}
+    for name in ("T1", "T2", "T3"):
+        raw = snapshot.get(name.lower())
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raw = risk.get(name.lower())
+        try:
+            value = float(raw)
+            if value > 0:
+                target_levels[name] = value
+        except (TypeError, ValueError):
+            continue
+
+    if len(target_levels) == 3 and target_order_valid(target_levels):
+        result["target_levels"] = target_levels
+        result["target_reason"] = None
+        result["target_status"] = "NOT_TOUCHED_IN_SAMPLED_QUOTES"
+    else:
+        target_levels = {}
+        result["target_status"] = "UNAVAILABLE"
+        result["target_reason"] = "TARGET_LEVELS_MISSING_OR_INVALID"
 
     samples = []
     for item in path_rows or []:
@@ -387,27 +438,67 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
         if not sample_complete:
             result["status"] = "SAMPLE_WINDOW_TRUNCATED"
             result["stop_loss_status"] = result["status"]
+            result["target_status"] = "SAMPLE_WINDOW_TRUNCATED" if target_levels else result["target_status"]
             result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
         else:
             result["reason"] = "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
         return result
 
-    hit = next((item for item in samples if stop_hit(item[1])), None)
-    if hit:
+    stop_sample = next((item for item in samples if stop_hit(item[1])), None)
+    target_samples = {}
+    for name in ("T1", "T2", "T3"):
+        if target_levels:
+            target_samples[name] = next(
+                (item for item in samples if target_hit(item[1], target_levels[name])),
+                None,
+            )
+
+    stop_at = stop_sample[0] if stop_sample else None
+    result["stop_loss_status"] = (
+        "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES" if stop_sample
+        else "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+    )
+    if stop_sample:
+        result["stop_loss_at"] = stop_at.isoformat() + "Z"
+        result["stop_loss_sampled_price"] = stop_sample[1]
+
+    touched = [name for name in ("T1", "T2", "T3") if target_samples.get(name)]
+    result["targets_touched"] = touched
+    result["target_times"] = {
+        name: sample[0].isoformat() + "Z" if sample else None
+        for name, sample in target_samples.items()
+    }
+    if target_levels:
+        result["targets_before_stop"] = [
+            name for name in touched
+            if stop_at is None or target_samples[name][0] < stop_at
+        ]
+        result["targets_after_stop"] = [
+            name for name in touched
+            if stop_at is not None and target_samples[name][0] > stop_at
+        ]
+        if touched:
+            result["target_status"] = "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+        elif not sample_complete:
+            result["target_status"] = "SAMPLE_WINDOW_TRUNCATED"
+
+    t1_sample = target_samples.get("T1")
+    if stop_sample and t1_sample and stop_sample[0] == t1_sample[0]:
+        result["status"] = "AMBIGUOUS_STOP_TARGET_SAME_TIMESTAMP"
+        result["first_barrier"] = "AMBIGUOUS_SAME_TIMESTAMP"
+    elif stop_sample and (not t1_sample or stop_sample[0] < t1_sample[0]):
         result["status"] = "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
-        result["stop_loss_status"] = result["status"]
         result["first_barrier"] = "STOP_LOSS"
-        result["stop_loss_at"] = hit[0].isoformat() + "Z"
-        result["stop_loss_sampled_price"] = hit[1]
+    elif t1_sample and (not stop_sample or t1_sample[0] < stop_sample[0]):
+        result["status"] = "TARGET_T1_CROSSED_IN_SAMPLED_QUOTES"
+        result["first_barrier"] = "T1"
+    elif not sample_complete and not stop_sample and not touched:
+        result["status"] = "SAMPLE_WINDOW_TRUNCATED"
+        result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
     else:
-        if not sample_complete:
-            result["status"] = "SAMPLE_WINDOW_TRUNCATED"
-            result["stop_loss_status"] = result["status"]
-            result["reason"] = "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
-        else:
-            result["status"] = "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
-            result["stop_loss_status"] = result["status"]
-            result["reason"] = "STOP_NOT_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
+        result["status"] = "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+        result["first_barrier"] = "NONE"
+        result["reason"] = "NO_TARGET_OR_STOP_OBSERVED_AT_AVAILABLE_SAMPLE_TIMES"
 
     return result
 
@@ -415,6 +506,7 @@ async def _grade_matured_horizon(
     session, ledger_row, outcome, event_ts, target_ts, close_utc,
     now_utc, sample_end, entry_classification='FRESH_ENTRY_ALLOWED'
 ):
+    sample_end = min(sample_end, close_utc)
     snapshot = _snapshot(ledger_row)
     capture = _capture(ledger_row)
     action = str(ledger_row.action or "").upper().strip()
@@ -455,7 +547,7 @@ async def _grade_matured_horizon(
 
     spot_tolerance = timedelta(minutes=SPOT_TOLERANCE_MINUTES)
     spot_start = max(target_ts - spot_tolerance, event_ts)
-    spot_end = min(target_ts + spot_tolerance, close_utc)
+    spot_end = min(target_ts + spot_tolerance, close_utc, _cash_close_utc(event_ts))
 
     spot_stmt = (
         select(MarketData)
@@ -747,6 +839,20 @@ def _group_existing_outcomes(existing_rows):
     return grouped
 
 
+def _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit):
+    """Lock source ledger rows so concurrent graders cannot race inserts/updates."""
+    return (
+        select(DailySignalLedger)
+        .where(
+            DailySignalLedger.timestamp >= cutoff,
+            DailySignalLedger.timestamp <= now_utc,
+        )
+        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
+        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
+        .with_for_update()
+    )
+
+
 async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROWS):
     """Create pending horizon rows, then grade them once their quote window closes.
 
@@ -759,15 +865,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
 
     cutoff = now_utc - timedelta(days=60)
-    stmt = (
-        select(DailySignalLedger)
-        .where(
-            DailySignalLedger.timestamp >= cutoff,
-            DailySignalLedger.timestamp <= now_utc,
-        )
-        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
-        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
-    )
+    stmt = _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit)
 
     stats = {
         "ledger_rows_seen": 0,
@@ -844,7 +942,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
                     continue
 
                 valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon
+                    event_ts, horizon, ledger_row
                 )
 
                 if was_created:
@@ -929,15 +1027,7 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
 
     cutoff = now_utc - timedelta(days=60)
-    stmt = (
-        select(DailySignalLedger)
-        .where(
-            DailySignalLedger.timestamp >= cutoff,
-            DailySignalLedger.timestamp <= now_utc,
-        )
-        .order_by(DailySignalLedger.timestamp.desc(), DailySignalLedger.id.desc())
-        .limit(max(1, min(int(ledger_limit), MAX_LEDGER_ROWS)))
-    )
+    stmt = _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit)
 
     stats = {
         "ledger_rows_seen": 0,
@@ -1014,7 +1104,7 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
                     continue
 
                 valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon
+                    event_ts, horizon, ledger_row
                 )
 
                 if was_created:

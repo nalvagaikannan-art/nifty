@@ -204,10 +204,16 @@ class AngelOneSession:
         # see _MIN_CALL_INTERVAL comment above for why this exists.
         self._rate_lock = asyncio.Lock()
         # Serialize complete SmartAPI SDK transactions, not just request starts.
-        # _throttle() spaces reservations; this lock prevents slow SDK calls
-        # from overlapping across LTP, futures, option-chain, candles and positions.
-        self._broker_io_lock = asyncio.Lock()
+        # Keep priority ordering until the SDK actually starts: a background
+        # task that already reserved a _throttle() slot must not block a later
+        # foreground request while both wait for the broker I/O gate.
+        self._broker_io_condition = asyncio.Condition()
+        self._broker_io_waiters: dict[int, tuple[int, str]] = {}
+        self._broker_io_seq: int = 0
+        self._broker_io_active: bool = False
         self._last_call_ts: float = 0.0
+        # Timestamp the actual SDK invocation, not only its queued reservation.
+        self._last_sdk_call_start_ts: float = 0.0
 
         # Waiting broker calls are ordered by priority, then FIFO.
         # The actual SmartAPI call is still performed outside this gate.
@@ -234,6 +240,8 @@ class AngelOneSession:
         # requests and reuse short-lived data instead of exhausting SmartAPI.
         self._mcx_quote_cache: dict[str, tuple[float, Dict]] = {}
         self._mcx_quote_lock = asyncio.Lock()
+        # Coalesce forced NSE F&O scans across all browser tabs in this process.
+        self._fno_stock_scan_lock = asyncio.Lock()
         self._mcx_candle_cache: dict[tuple, tuple[float, List[Dict]]] = {}
         self._mcx_candle_lock = asyncio.Lock()
 
@@ -330,17 +338,68 @@ class AngelOneSession:
                 )
 
     async def _run_sdk_call(self, method_name, *args, **kwargs):
-        """Run one blocking SmartAPI request without overlapping another SDK call.
+        """Run one blocking SmartAPI request through a priority-aware I/O gate.
 
-        Callers reserve their priority/rate slot with _throttle() first. Holding
-        this lock for the full blocking request closes the gap left by start-only
-        throttling, which otherwise allows slow calls from different endpoints
-        to overlap and trigger broker-wide rate limits. Resolve the bound method
-        only after acquiring the lock so a concurrent session recovery is honored.
+        Priority is enforced until the SDK invocation begins, not merely while
+        reserving a _throttle() slot. The gate also serializes complete SDK
+        transactions and rechecks actual-start spacing plus shared cooldown.
         """
-        async with self._broker_io_lock:
+        priority = get_angel_call_priority()
+        rank = {
+            ANGEL_PRIORITY_HIGH: 0,
+            ANGEL_PRIORITY_NORMAL: 1,
+            ANGEL_PRIORITY_BACKGROUND: 2,
+        }.get(priority)
+        if rank is None:
+            raise ValueError(f"Unknown Angel One broker-call priority: {priority}")
+
+        async with self._broker_io_condition:
+            self._broker_io_seq += 1
+            seq = self._broker_io_seq
+            self._broker_io_waiters[seq] = (rank, priority)
+            try:
+                while True:
+                    best_seq = min(
+                        self._broker_io_waiters,
+                        key=lambda item: (
+                            self._broker_io_waiters[item][0],
+                            item,
+                        ),
+                    )
+                    interval_wait = max(
+                        0.0,
+                        _MIN_CALL_INTERVAL
+                        - (time.monotonic() - self._last_sdk_call_start_ts),
+                    )
+                    cooldown_wait = max(
+                        0.0,
+                        self._rate_limit_cooldown_until - time.time(),
+                    )
+                    wait = max(interval_wait, cooldown_wait)
+                    if best_seq == seq and not self._broker_io_active and wait <= 0:
+                        self._broker_io_waiters.pop(seq, None)
+                        self._broker_io_active = True
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            self._broker_io_condition.wait(),
+                            timeout=max(wait, 0.05),
+                        )
+                    except asyncio.TimeoutError:
+                        pass
+            except BaseException:
+                self._broker_io_waiters.pop(seq, None)
+                self._broker_io_condition.notify_all()
+                raise
+
+        try:
             method = getattr(self._obj, method_name)
+            self._last_sdk_call_start_ts = time.monotonic()
             return await asyncio.to_thread(method, *args, **kwargs)
+        finally:
+            async with self._broker_io_condition:
+                self._broker_io_active = False
+                self._broker_io_condition.notify_all()
 
     @property
     def is_configured(self) -> bool:
@@ -388,9 +447,11 @@ class AngelOneSession:
             self._obj = SmartConnect(api_key=settings.angel_api_key)
             totp = self._get_totp()
 
-            # generateSession() is blocking; keep it off the event loop.
-            data = await asyncio.to_thread(
-                self._obj.generateSession,
+            # Authentication calls share the same broker-wide limiter as
+            # market-data calls; login must not bypass SmartAPI account quotas.
+            await self._throttle(call_name="generateSession")
+            data = await self._run_sdk_call(
+                "generateSession",
                 settings.angel_client_id,
                 settings.angel_password,
                 totp,
@@ -405,7 +466,8 @@ class AngelOneSession:
         tokens = data.get("data", {})
         self._auth_token = tokens.get("jwtToken") or tokens.get("accessToken")
         self._refresh_token = tokens.get("refreshToken")
-        self._feed_token = await asyncio.to_thread(self._obj.getfeedToken)
+        await self._throttle(call_name="getfeedToken")
+        self._feed_token = await self._run_sdk_call("getfeedToken")
         self._logged_in = True
         self._login_ts = time.time()
 
@@ -433,9 +495,10 @@ class AngelOneSession:
             if not self._logged_in or not self._obj:
                 return {"status": "not_logged_in"}
             try:
-                # FIX (event-loop block): run in a thread, same as login.
-                resp = await asyncio.to_thread(
-                    self._obj.terminateSession, settings.angel_client_id
+                # Logout also consumes the account-wide SmartAPI quota.
+                await self._throttle(call_name="terminateSession")
+                resp = await self._run_sdk_call(
+                    "terminateSession", settings.angel_client_id
                 )
                 logger.info("Angel One logout successful")
             except Exception as e:
@@ -572,6 +635,21 @@ class AngelOneSession:
         return _verified_nse_fno_stock_symbols(self._instruments or [])
 
     async def get_fno_stock_market_scan(self, cache_ttl: float = 45.0) -> Dict:
+        """Share one in-flight F&O scan across all callers, including force-refresh tabs."""
+        observed_cache_ts = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
+        async with self._fno_stock_scan_lock:
+            now_mono = time.monotonic()
+            cached = getattr(self, "_fno_stock_scan_cache", None)
+            cached_at = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
+            # A caller that waited while another request refreshed the scan
+            # reuses that new result even when it explicitly bypassed the TTL.
+            completed_while_waiting = cached_at > observed_cache_ts
+            within_ttl = now_mono - cached_at < max(0.0, cache_ttl)
+            if isinstance(cached, dict) and (completed_while_waiting or within_ttl):
+                return {**cached, "cache_hit": True, "coalesced": completed_while_waiting}
+            return await self._fetch_fno_stock_market_scan()
+
+    async def _fetch_fno_stock_market_scan(self) -> Dict:
         """Batch-scan NSE F&O cash EQ quotes; no per-symbol LTP fan-out.
 
         Uses the verified instrument master and Angel FULL quote endpoint in
@@ -579,12 +657,6 @@ class AngelOneSession:
         it deliberately does not claim relative volume, news, fundamentals,
         or an options entry recommendation.
         """
-        now_mono = time.monotonic()
-        cached = getattr(self, "_fno_stock_scan_cache", None)
-        cached_at = getattr(self, "_fno_stock_scan_cache_ts", 0.0)
-        if isinstance(cached, dict) and now_mono - cached_at < cache_ttl:
-            return {**cached, "cache_hit": True}
-
         await self.ensure_session()
         await self._ensure_instruments()
         index_names = set(self.NFO_SYMBOL_MAP.values())
@@ -694,9 +766,11 @@ class AngelOneSession:
                 "close": close,
                 "change": round(ltp - close, 2),
                 "change_percent": round((ltp - close) / close * 100.0, 2),
-                "trade_volume": safe_float(quote.get("tradeVolume") or quote.get("volume")),
-                "total_buy_quantity": safe_float(quote.get("totalBuyQuan")),
-                "total_sell_quantity": safe_float(quote.get("totalSellQuan")),
+                # Optional broker fields stay null when absent; zero would
+                # falsely imply a confirmed zero-volume/zero-depth observation.
+                "trade_volume": _optional_quote_float(quote, "tradeVolume", "volume"),
+                "total_buy_quantity": _optional_quote_float(quote, "totalBuyQuan"),
+                "total_sell_quantity": _optional_quote_float(quote, "totalSellQuan"),
                 "source": "angel_one_marketdata_full",
                 "observed_at": observed_at,
             })
@@ -2517,6 +2591,34 @@ class AngelOneSession:
             label=f"{symbol.upper()} FUT"
         )
 
+    async def get_futures_contract_info(self, symbol: str) -> Optional[Dict]:
+        """Resolve and return the exact current front-month futures identity."""
+        info = await self._resolve_futures_token(symbol)
+        return dict(info) if info else None
+
+    async def get_futures_candle_snapshot(
+        self,
+        symbol: str,
+        interval: str = "ONE_MINUTE",
+        from_date: str = "",
+        to_date: str = "",
+        contract_info: Optional[Dict] = None,
+    ) -> Dict:
+        """Return contract identity together with its historical OHLCV candles.
+
+        Unlike get_futures_candle_data(), this method preserves the exact
+        front-month instrument identity for durable, contract-scoped storage.
+        """
+        info = dict(contract_info) if isinstance(contract_info, dict) else await self._resolve_futures_token(symbol)
+        if not info:
+            raise AngelOneError(f"No futures instrument found for {symbol}")
+        candles = await self._fetch_candles(
+            info["exchange"], info["token"], interval, from_date, to_date,
+            label=f"{symbol.upper()} FUT {info.get('tradingsymbol') or ''}",
+            fail_fast_rate_limit=True,
+        )
+        return {"contract": dict(info), "candles": candles}
+
     async def _resolve_futures_token(self, symbol: str) -> Optional[Dict]:
         """
         Nearest-expiry NFO index-future token for `symbol`, resolved from
@@ -3071,7 +3173,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )
@@ -3179,7 +3284,10 @@ class AngelOneSession:
                     "retrying once after backoff",
                     label or token,
                 )
-                self._rate_limit_cooldown_until = time.time() + 8.0
+                self._rate_limit_cooldown_until = max(
+                    self._rate_limit_cooldown_until,
+                    time.time() + 8.0,
+                )
                 await asyncio.sleep(
                     8.0 + random.uniform(0.0, 1.0)
                 )

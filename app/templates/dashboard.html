@@ -1016,7 +1016,8 @@
       <span class="lt-status-group" id="lt-status-group" title="Click to refresh status">
         <span class="lt-live-dot unavail" id="lt-status-ai">● AI</span>
         <span class="lt-live-dot unavail" id="lt-status-angel">● Angel One</span>
-        <span class="lt-live-dot unavail" id="lt-status-market">● Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-market">● Cash Market</span>
+        <span class="lt-live-dot unavail" id="lt-status-derivatives" title="Mixed-expiry index option chain; expiring contracts close at 15:30">● Derivatives</span>
       </span>
       <span class="lt-status-checked" id="lt-status-checked" title="Backend status check time, not quote freshness">Status check --:--:--</span>
       <span class="lt-time" id="lt-clock">--:-- --</span>
@@ -1036,6 +1037,42 @@
         <option value="">NSE F&O Stocks…</option>
       </select>
     </div>
+
+    <section id="lt-quick-guide" aria-label="Dashboard usage guide">
+      <div class="lt-guide-heading">
+        <div><span class="lt-guide-eyebrow">QUICK START · MARKET WATCH</span><h2>இந்த Dashboard-ஐ எப்படி பயன்படுத்துவது?</h2></div>
+        <a href="/call-tracker">Calls &amp; முடிவுகள் பார்க்க →</a>
+      </div>
+      <div class="lt-guide-steps">
+        <article><span class="lt-guide-number">01</span><div><strong>சந்தையைத் தேர்வு செய்யுங்கள்</strong><p>NIFTY / BANK / FIN / SENSEX அல்லது NSE F&amp;O stock-ஐத் தேர்ந்தெடுக்கவும்.</p></div></article>
+        <article><span class="lt-guide-number">02</span><div><strong>வாய்ப்பையும் காரணத்தையும் பாருங்கள்</strong><p>Direction, signal strength, data coverage மற்றும் freshness-ஐ ஒன்றாகச் சரிபார்க்கவும்.</p></div></article>
+        <article><span class="lt-guide-number">03</span><div><strong>Entry அனுமதியைத் தனியாகச் சரிபார்க்கவும்</strong><p>Opportunity என்பது ஒரு ஆய்வு வாய்ப்பு; Risk APPROVED இல்லையெனில் புதிய entry அனுமதி இல்லை.</p></div></article>
+        <article><span class="lt-guide-number">04</span><div><strong>முடிவைத் தொடர்ந்து கண்காணிக்கவும்</strong><p>Call Tracker-ல் பழைய calls, quote replay, target / stop நிலையைப் பாருங்கள்.</p></div></article>
+      </div>
+      <div class="lt-guide-footer"><span><b>முக்கியம்:</b> Quality score என்பது தரவரிசை; வெற்றி சதவீதம் அல்ல. WAIT என்றால் உறுதிப்படுத்தப்பட்ட entry இல்லை.</span><a href="/analysis">முழு Analysis Workspace →</a></div>
+    </section>
+
+    <section id="lt-workspace-hub" aria-label="Market workspaces" style="margin:12px 0;padding:14px;background:var(--lt-card,#fff);border:1px solid var(--lt-border);border-radius:var(--lt-radius);box-shadow:var(--lt-shadow);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div><div style="font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--lt-text3);">MARKET WORKSPACES</div><h2 style="font-size:16px;margin:3px 0 0;color:var(--lt-text);">சந்தை வாரியான பணியிடங்கள்</h2></div>
+        <a href="/market" style="font-size:12px;font-weight:750;text-decoration:none;color:var(--lt-blue);">Market Intel →</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px;">
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🇮🇳 NSE · Index + F&amp;O Watch</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Index analysis மற்றும் broker-verified F&amp;O stock cash-mover scan. Stock derivative calls தனியாக உறுதிப்படுத்தப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">ANALYSIS WORKSPACE →</span>
+        </a>
+        <a href="/analysis#mcx-workspace" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🪙 MCX · Commodity Futures</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Verified FUTCOM quote / candle கிடைத்தால் futures technical analysis. Options catalogue மட்டும்; CE/PE live analysis இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-green);">FUTURES WORKSPACE →</span>
+        </a>
+        <a href="/analysis" style="display:block;padding:12px;border:1px solid var(--lt-border);border-radius:11px;text-decoration:none;color:inherit;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🔵 BSE · SENSEX</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">SENSEX index analysis உள்ளது. BSE individual-stock F&amp;O contract coverage இன்னும் சரிபார்க்கப்படவில்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-blue);">SENSEX ANALYSIS →</span>
+        </a>
+        <div style="padding:12px;border:1px dashed var(--lt-border2);border-radius:11px;background:var(--lt-gray-bg);">
+          <strong style="display:block;color:var(--lt-text);">🌅 Overnight / Pre-market</strong><span style="display:block;margin-top:5px;font-size:12px;color:var(--lt-text2);">Previous-day HOLD / EXIT / REVERSE மற்றும் next-day bias report இன்னும் validated workflow ஆக இல்லை.</span><span style="display:inline-block;margin-top:8px;font-size:10px;font-weight:800;color:var(--lt-text3);">NOT YET AVAILABLE</span>
+        </div>
+      </div>
+      <p style="margin:9px 0 0;font-size:11px;line-height:1.5;color:var(--lt-text3);">குறிப்பு: இவை வழிசெலுத்தல் மற்றும் coverage விளக்கங்கள். Data source / freshness கிடைக்காவிட்டால் signal உருவாக்கப்படாது; broker order placement இல்லை.</p>
+    </section>
 
     <section id="lt-watchlist" class="lt-watchlist" aria-label="Broker verified NSE watchlist">
       <div class="lt-watchlist-head"><span>Watchlist · NSE F&amp;O</span><span id="lt-watch-count">Loading symbols…</span></div>
@@ -1584,7 +1621,15 @@ function ltRenderAllSignalBoard(results){
     }
 
     var d = item.data || {};
-    var action = ltAllSignalAction(d);
+    // The board is an opportunity-analysis surface, not an order-entry gate.
+    // Prefer the backend's explicit opportunity decision; keep the canonical
+    // entry action separately risk-gated for execution-oriented consumers.
+    var opportunityAction = String(d.opportunity_action || '').toUpperCase().trim();
+    var validOpportunity = ['BUY CE','BUY PE','SELL CE','SELL PE'].includes(opportunityAction);
+    var action = validOpportunity ? opportunityAction : ltAllSignalAction(d);
+    var entryStatus = String(d.opportunity_entry_status || (
+      d.fresh_entry_allowed === true ? 'PAPER_ENTRY_ALLOWED' : 'ANALYSIS_ONLY'
+    ));
     var rawSpot = d.spot;
 
     if(rawSpot && typeof rawSpot === 'object'){
@@ -1599,7 +1644,9 @@ function ltRenderAllSignalBoard(results){
 
     var type = action.endsWith('CE') ? 'CE'
       : action.endsWith('PE') ? 'PE' : null;
-    var strikes = Array.isArray(d.strikes) ? d.strikes : [];
+    var strikes = Array.isArray(d.opportunity_strikes)
+      ? d.opportunity_strikes
+      : (Array.isArray(d.strikes) ? d.strikes : []);
     var pick = type ? (strikes.find(function(s){
       return String(s.type || '').toUpperCase() === type;
     }) || null) : null;
@@ -1632,7 +1679,9 @@ function ltRenderAllSignalBoard(results){
       symbol:item.symbol,
       error:false,
       action:action,
+      entryStatus:entryStatus,
       strength:ltAllSignalStrength(d),
+      opportunityScore:(Number.isFinite(Number(d.best_score)) ? Math.round(Number(d.best_score)) : ltAllSignalStrength(d)),
       risk:ltAllSignalRisk(d),
       spotText:spotText,
       contract:contract,
@@ -1648,9 +1697,9 @@ function ltRenderAllSignalBoard(results){
 
   var strongestBuy = null;
   rows.forEach(function(r){
-    if(r.error || (r.action !== 'BUY CE' && r.action !== 'BUY PE') ||
-       r.strength === null) return;
-    if(strongestBuy === null || r.strength > strongestBuy.strength){
+    if(r.error || !['BUY CE','BUY PE','SELL CE','SELL PE'].includes(r.action) ||
+       r.opportunityScore === null) return;
+    if(strongestBuy === null || r.opportunityScore > strongestBuy.opportunityScore){
       strongestBuy = r;
     }
   });
@@ -1681,13 +1730,18 @@ function ltRenderAllSignalBoard(results){
     var strength = r.strength === null ? '--' : r.strength + ' / 100';
     var lead = strongestBuy && strongestBuy.symbol === r.symbol &&
       strongestBuy.action === r.action && strongestBuy.strength === r.strength
-      ? '<div class="lt-all-signal-lead">Highest BUY strength</div>' : '';
+      ? '<div class="lt-all-signal-lead">Highest technical opportunity score</div>' : '';
 
     return '<div class="lt-all-signal-card ' + ltAllSignalClass(r.action) + '">' +
       lead +
       '<div class="lt-all-signal-symbol">' + ltEsc(r.symbol) + '</div>' +
       '<div class="lt-all-signal-action">' + ltEsc(r.action) + '</div>' +
-      '<div class="lt-all-signal-meta">Strength: ' + ltEsc(strength) +
+      (r.entryStatus !== 'PAPER_ENTRY_ALLOWED'
+        ? '<div class="lt-all-signal-meta">ANALYSIS ONLY · Paper entry not approved</div>'
+        : '<div class="lt-all-signal-meta">Paper-entry gate approved</div>') +
+      '<div class="lt-all-signal-meta">Technical opportunity score: ' +
+        ltEsc(r.opportunityScore === null ? '--' : r.opportunityScore + ' / 100') +
+        ' (not win probability)<br>Signal strength: ' + ltEsc(strength) +
         '<br>Risk: ' + ltEsc(r.risk) +
         (r.closed ? ' | Market closed' : '') + '</div>' +
       '<div class="lt-all-signal-prices">' +
@@ -1710,7 +1764,7 @@ function ltRefreshFnoStockScan(forceRefresh){
   if(!root || root.dataset.loading === '1') return Promise.resolve();
   root.dataset.loading = '1';
   if(status) status.textContent = 'Scanning broker-verified NSE F&O cash quotes...';
-  return fetch('/api/market/fno-stock-scan', {cache:'no-store'})
+  return fetch('/api/market/fno-stock-scan'+(forceRefresh ? '?force_refresh=true' : ''), {cache:'no-store'})
     .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
     .then(function(data){
       var rows = Array.isArray(data.rows) ? data.rows.filter(function(x){return x && x.available && Number.isFinite(Number(x.change_percent));}) : [];
@@ -1719,7 +1773,11 @@ function ltRefreshFnoStockScan(forceRefresh){
       function card(row, side){
         var pct = Number(row.change_percent);
         var sign = pct > 0 ? '+' : '';
-        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+'</div></div>';
+        var volume = Number(row.trade_volume);
+        var volumeText = row.trade_volume != null && Number.isFinite(volume) && volume > 0 ? ' · Traded vol '+volume.toLocaleString('en-IN',{maximumFractionDigits:0}) : '';
+        var high = Number(row.high), low = Number(row.low);
+        var rangeText = Number.isFinite(high) && high > 0 && Number.isFinite(low) && low > 0 ? ' · Day range ₹'+low.toLocaleString('en-IN',{maximumFractionDigits:2})+'–₹'+high.toLocaleString('en-IN',{maximumFractionDigits:2}) : '';
+        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+rangeText+volumeText+'</div></div>';
       }
       var html = '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);">TOP GAINERS</div>';
       html += gainers.length ? gainers.map(function(r){return card(r,'up');}).join('') : '<div class="lt-all-signals-note">No valid gainers quote</div>';
@@ -1937,12 +1995,15 @@ function ltUpdateStatus(){
 
       var mkt = document.getElementById('lt-status-market');
       mkt.className = 'lt-live-dot ' + (s.market_open ? 'live' : 'unavail');
-      mkt.textContent = s.market_open ? '● Market Open' : '● Market Closed';
+      mkt.textContent = s.market_open ? '● Cash Open' : '● Cash Closed';
+      var derivatives = document.getElementById('lt-status-derivatives');
+      derivatives.className = 'lt-live-dot ' + (s.derivatives_chain_open ? 'live' : 'unavail');
+      derivatives.textContent = s.derivatives_chain_open ? '● Derivatives Open' : '● Derivatives Closed';
       var checked = document.getElementById('lt-status-checked');
       if(checked) checked.textContent = 'Status check ' + new Date().toLocaleTimeString('en-IN',{hour12:false});
     })
     .catch(function(){
-      ['lt-status-ai','lt-status-angel','lt-status-market'].forEach(function(id){
+      ['lt-status-ai','lt-status-angel','lt-status-market','lt-status-derivatives'].forEach(function(id){
         var el = document.getElementById(id);
         el.className = 'lt-live-dot unavail';
       });
@@ -2394,9 +2455,11 @@ function ltRenderSignal(d){
   risk.textContent = rl;
   risk.style.color = rl==='LOW'?'var(--lt-green)':rl==='HIGH'||rl==='EXTREME'?'var(--lt-red)':'var(--lt-yellow)';
 
+  // Opportunity display is analysis-only unless the separate entry gate approves it.
+  // Keep d.strikes untouched for paper-entry/order-form consumers.
   // Option box
   var tl = d.v2_trade_levels;
-  var strikes = d.strikes || [];
+  var strikes = Array.isArray(d.opportunity_strikes) ? d.opportunity_strikes : (d.strikes || []);
   var expectedOptionType = best.endsWith('CE') ? 'CE'
     : best.endsWith('PE') ? 'PE' : null;
   var firstStrike = expectedOptionType
@@ -2424,6 +2487,9 @@ function ltRenderSignal(d){
   // levels. Now SELL CE/PE renders the same levels box as BUY (entry/SL/
   // target field names are shared across buy and sell trade levels).
   var isTradeSignal = (best==='BUY CE'||best==='BUY PE'||best==='SELL CE'||best==='SELL PE');
+  if(isTradeSignal && d.fresh_entry_allowed !== true){
+    label.textContent += ' · ANALYSIS ONLY';
+  }
 
   if(isTradeSignal && (tl || firstStrike)){
     optBox.style.display = '';
@@ -2443,7 +2509,7 @@ function ltRenderSignal(d){
     // Quick-track button: signal suggestion → position monitor
     var trackBtn = document.getElementById('lt-track-btn');
 
-    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1){
+    if(trackBtn && firstStrike && firstStrike.entry_price && firstStrike.sl && firstStrike.t1 && d.fresh_entry_allowed === true && d.opportunity_entry_status !== 'ANALYSIS_ONLY'){
 
       // Final backend strategy/action is the source of truth.
       // Lifecycle / preferred_side alone must not decide BUY vs SELL.
@@ -3542,6 +3608,27 @@ function ltLoadDailyClosingReport(){
       generated.style.cssText = 'font-size:11px;color:var(--lt-text3);margin-bottom:10px;';
       generated.textContent = 'Generated: ' + (report.generated_at_ist || payload.timestamp || '--') + ' IST';
       host.appendChild(generated);
+
+      var bestCall = report.historical_best_call || {};
+      var bestPanel = document.createElement('div');
+      bestPanel.style.cssText = 'padding:10px;margin-bottom:10px;border:1px solid var(--lt-border);border-radius:8px;background:var(--lt-gray-bg);';
+      var bestTitle = document.createElement('strong');
+      bestTitle.textContent = 'Historical Best Call · Paper Outcomes (not a live signal)';
+      bestPanel.appendChild(bestTitle);
+      var bestText = document.createElement('div');
+      bestText.style.cssText = 'margin-top:6px;color:var(--lt-text2);';
+      if(bestCall.status === 'available' && bestCall.best){
+        var winner = bestCall.best;
+        bestText.textContent = winner.symbol + ' · ' + winner.action + ' · Net accuracy ' + winner.net_accuracy_pct + '% · Samples ' + winner.sample_count + ' · Avg net return ' + winner.average_net_return_pct + '%';
+      } else {
+        bestText.textContent = 'போதுமான matured, risk-approved option paper outcomes இல்லை. தரவரிசை காட்டப்படவில்லை.';
+      }
+      bestPanel.appendChild(bestText);
+      var bestBasis = document.createElement('div');
+      bestBasis.style.cssText = 'font-size:11px;margin-top:5px;color:var(--lt-text3);';
+      bestBasis.textContent = 'Minimum ' + (bestCall.minimum_samples_per_symbol_action || 5) + ' matured samples per symbol/action; estimated round-trip costs deducted.';
+      bestPanel.appendChild(bestBasis);
+      host.appendChild(bestPanel);
 
       var grid = document.createElement('div');
       grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;';

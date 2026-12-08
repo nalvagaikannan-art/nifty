@@ -14,6 +14,7 @@ from app.models import (
     OptionQuoteHistory,
 )
 from app.services import forward_paper_outcomes as outcomes
+from sqlalchemy.dialects import postgresql
 
 
 @pytest.fixture
@@ -156,6 +157,19 @@ def _quote(symbol, timestamp, ltp, option_type="CE", source="angel_one_websocket
         if source == "angel_one_websocket" else None,
         ws_exchange_timestamp_ms=None,
     )
+
+
+def test_scheduler_batch_query_locks_ledger_rows_on_postgresql():
+    cutoff = datetime(2026, 12, 1, 0, 0)
+    now = datetime(2026, 12, 5, 10, 0)
+
+    statement = outcomes._locked_ledger_batch_stmt(cutoff, now, 2500)
+    compiled = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+    assert "FOR UPDATE" in compiled
+    assert "LIMIT 2000" in compiled
+    assert "daily_signal_ledger.timestamp DESC" in compiled
+    assert "daily_signal_ledger.id DESC" in compiled
 
 
 def test_existing_outcomes_are_grouped_once_by_ledger_id():
@@ -339,6 +353,35 @@ async def test_ineligible_row_does_not_create_outcome_records(outcome_session):
     result = await outcomes.process_forward_paper_outcomes(
         now=event + timedelta(minutes=70)
     )
+    assert result["eligible_entries"] == 0
+    assert result["outcome_rows_created"] == 0
+
+    async with outcome_session() as session:
+        count = await session.scalar(
+            select(__import__("sqlalchemy").func.count())
+            .select_from(ForwardPaperOutcome)
+        )
+    assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_blank_ledger_expiry_does_not_create_forward_outcomes(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    entry = _entry_row("NIFTY", "BUY CE", "CONFIRMED_CALL", event)
+    entry.expiry = ""
+
+    # Keep the frozen V2 capture and risk approvals valid.
+    assert entry.entry_snapshot["forward_paper_capture"]["contract"]["expiry"]
+    assert entry.entry_snapshot["strategy_decision"]["metadata_version"] == 2
+
+    async with outcome_session() as session:
+        session.add(entry)
+        await session.commit()
+
+    result = await outcomes.process_forward_paper_outcomes(
+        now=event + timedelta(minutes=70)
+    )
+
     assert result["eligible_entries"] == 0
     assert result["outcome_rows_created"] == 0
 
@@ -737,3 +780,118 @@ async def test_sampled_sl_truncation_does_not_claim_stop_not_touched(
             "QUOTE_LIMIT_REACHED_NO_COMPLETE_NEGATIVE_RESULT"
         )
         assert outcome.details["sampled_sl_window_complete"] is False
+
+def test_sampled_barriers_fall_back_to_nested_risk_when_top_level_is_none():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE", 100.0,
+        {"sl": None, "t1": None, "t2": None, "t3": None,
+         "risk": {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0}},
+        [(event + timedelta(minutes=1), 111.0),
+         (event + timedelta(minutes=2), 79.0)],
+    )
+
+    assert result["target_levels"] == {"T1": 110.0, "T2": 120.0, "T3": 130.0}
+    assert result["first_barrier"] == "T1"
+    assert result["stop_loss_status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_barriers_prefer_valid_top_level_values_over_nested_risk():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE", 100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0,
+         "risk": {"sl": 90.0, "t1": 105.0, "t2": 115.0, "t3": 125.0}},
+        [(event + timedelta(minutes=1), 106.0)],
+    )
+
+    assert result["target_levels"] == {"T1": 110.0, "T2": 120.0, "T3": 130.0}
+    assert result["stop_loss_status"] == "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+
+def test_sampled_target_first_is_recorded_before_later_stop():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [
+            (event + timedelta(minutes=1), 111.0),
+            (event + timedelta(minutes=2), 121.0),
+            (event + timedelta(minutes=3), 79.0),
+        ],
+    )
+
+    assert result["first_barrier"] == "T1"
+    assert result["status"] == "TARGET_T1_CROSSED_IN_SAMPLED_QUOTES"
+    assert result["target_status"] == "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+    assert result["targets_before_stop"] == ["T1", "T2"]
+    assert result["targets_after_stop"] == []
+    assert result["stop_loss_status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_stop_first_keeps_later_target_separate():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY PE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [
+            (event + timedelta(minutes=1), 79.0),
+            (event + timedelta(minutes=2), 111.0),
+        ],
+    )
+
+    assert result["first_barrier"] == "STOP_LOSS"
+    assert result["targets_before_stop"] == []
+    assert result["targets_after_stop"] == ["T1"]
+    assert result["target_status"] == "TARGET_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_same_timestamp_target_and_stop_is_ambiguous():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE",
+        100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0},
+        [(event + timedelta(minutes=1), 111.0), (event + timedelta(minutes=1), 79.0)],
+    )
+
+    assert result["first_barrier"] == "AMBIGUOUS_SAME_TIMESTAMP"
+    assert result["status"] == "AMBIGUOUS_STOP_TARGET_SAME_TIMESTAMP"
+
+
+def test_sampled_target_levels_must_be_valid_for_sell_action():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "SELL CE",
+        100.0,
+        {"sl": 120.0, "t1": 90.0, "t2": 80.0, "t3": 70.0},
+        [(event + timedelta(minutes=1), 89.0)],
+    )
+
+    assert result["first_barrier"] == "T1"
+    assert result["targets_before_stop"] == ["T1"]
+    assert result["target_levels"] == {"T1": 90.0, "T2": 80.0, "T3": 70.0}
+
+async def test_sampled_sl_window_is_capped_at_derivatives_close(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    target = event + timedelta(minutes=30)
+    close = event + timedelta(hours=6)
+    sample_end = event + timedelta(hours=7)
+
+    async with outcome_session() as session:
+        outcome = await _grade_sampled_sl_fixture(
+            session,
+            event,
+            target,
+            sample_end,
+            [
+                _quote("NIFTY", close + timedelta(minutes=5), 70),
+            ],
+        )
+
+        barrier = outcome.details["sampled_barrier_outcome"]
+        assert barrier["sampled_quote_count"] == 0
+        assert barrier["status"] == "UNAVAILABLE"
+        assert barrier["reason"] == "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
+        assert outcome.details["sampled_sl_window_end"] == close.isoformat()
