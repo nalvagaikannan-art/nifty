@@ -88,3 +88,10 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Do not create a full temporary SQLite clone on the Production root disk or `/dev/shm`; do not delete existing backups or application data to make room. A safe current consistent backup and offline rehearsal path remains to be established.
 - Outstanding mandatory gates remain: current consistent DB backup and SQLite copy rehearsal; real-provider validation for NIFTY/BANKNIFTY/FINNIFTY/SENSEX; live MCX contract/candle validation and explicit BSE scope; actual OCI Basic Auth/dashboard/Tamil UI/Call Tracker smoke; paper-only fail-closed verification on the candidate; and rollback rehearsal.
 - **Release status remains NOT APPROVED FOR DEPLOYMENT.** No OCI deployment, service restart, Production schema initialization, or Production write is authorized by this update.
+
+
+## Exact merge-commit test result (2026-12-08)
+- Retrieved the completed job log for workflow run `48054693177`, job `147437057799` (“Python test suite”).
+- Exact pytest result on merge commit `3428d859bb9f752e7cd037ce8b5b48b9e8d85ede`: **882 passed, 1 warning in 30.98 seconds**.
+- The pytest warning is the unset `asyncio_default_fixture_loop_scope` configuration in `pytest-asyncio`; the log also reports Google's Python 3.11 support lifecycle notice for `google.api_core`. GitHub runner actions emitted Node.js 20 deprecation notices.
+- These are maintenance warnings, not test failures. Track explicit pytest-asyncio fixture-loop configuration, supported Python runtime planning, and GitHub Actions Node 24-compatible action upgrades separately. Do not silently count warnings as failures or treat them as production validation.
