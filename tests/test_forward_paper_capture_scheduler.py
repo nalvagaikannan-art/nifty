@@ -116,7 +116,7 @@ def test_paper_capture_scheduler_rotates_symbols(monkeypatch):
 def test_paper_capture_scheduler_does_not_evaluate_when_market_closed(monkeypatch):
     settings = SimpleNamespace(history_collector_symbols=["NIFTY"])
     monkeypatch.setattr(history_collector, "settings", settings)
-    monkeypatch.setattr(history_collector, "is_market_hours_ist", lambda: False)
+    monkeypatch.setattr(history_collector, "_is_option_chain_market_hours_ist", lambda: False)
     monkeypatch.setattr(history_collector, "PAPER_CAPTURE_START_DELAY_SEC", 0.0)
 
     calls = []
