@@ -77,6 +77,7 @@ def test_option_chain_poll_gives_foreground_request_head_start(monkeypatch):
 
 def test_option_chain_poll_skips_when_market_closed(monkeypatch):
     monkeypatch.setattr(history_collector, "is_market_hours_ist", lambda: False)
+    monkeypatch.setattr(history_collector, "_is_option_chain_market_hours_ist", lambda: False)
     fetcher = FakeFetcher({"data": [{"strikePrice": 25000}]})
     analyzer = SimpleNamespace(fetcher=fetcher)
 
