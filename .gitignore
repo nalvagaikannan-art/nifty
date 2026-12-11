@@ -14,3 +14,6 @@ logs/
 *.bak
 *.bak-*
 *.bak_*
+
+# Local browser-test dependencies
+node_modules/

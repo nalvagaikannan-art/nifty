@@ -87,6 +87,7 @@ async def mcx_futures_analysis(
         if resolved_symbols and contract["tradingsymbol"] not in resolved_symbols:
             raise HTTPException(status_code=409, detail="MCX contract changed during data collection; refresh required")
         analysis = analyze_mcx_futures(candles, contract)
+
         # Persist directional MCX observations independently of broker/order execution.
         _mcx_action = str(analysis.get("action") or "WAIT").upper()
         if _mcx_action in ("LONG_FUTURES", "SHORT_FUTURES"):

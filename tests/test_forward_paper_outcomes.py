@@ -365,6 +365,35 @@ async def test_ineligible_row_does_not_create_outcome_records(outcome_session):
 
 
 @pytest.mark.asyncio
+async def test_blank_ledger_expiry_does_not_create_forward_outcomes(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    entry = _entry_row("NIFTY", "BUY CE", "CONFIRMED_CALL", event)
+    entry.expiry = ""
+
+    # Keep the frozen V2 capture and risk approvals valid.
+    assert entry.entry_snapshot["forward_paper_capture"]["contract"]["expiry"]
+    assert entry.entry_snapshot["strategy_decision"]["metadata_version"] == 2
+
+    async with outcome_session() as session:
+        session.add(entry)
+        await session.commit()
+
+    result = await outcomes.process_forward_paper_outcomes(
+        now=event + timedelta(minutes=70)
+    )
+
+    assert result["eligible_entries"] == 0
+    assert result["outcome_rows_created"] == 0
+
+    async with outcome_session() as session:
+        count = await session.scalar(
+            select(__import__("sqlalchemy").func.count())
+            .select_from(ForwardPaperOutcome)
+        )
+    assert count == 0
+
+
+@pytest.mark.asyncio
 async def test_legacy_v1_entry_does_not_create_new_outcome_rows(outcome_session):
     event = datetime(2026, 10, 27, 4, 0)
     entry = _entry_row("NIFTY", "BUY CE", "CONFIRMED_CALL", event)
@@ -752,6 +781,33 @@ async def test_sampled_sl_truncation_does_not_claim_stop_not_touched(
         )
         assert outcome.details["sampled_sl_window_complete"] is False
 
+def test_sampled_barriers_fall_back_to_nested_risk_when_top_level_is_none():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE", 100.0,
+        {"sl": None, "t1": None, "t2": None, "t3": None,
+         "risk": {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0}},
+        [(event + timedelta(minutes=1), 111.0),
+         (event + timedelta(minutes=2), 79.0)],
+    )
+
+    assert result["target_levels"] == {"T1": 110.0, "T2": 120.0, "T3": 130.0}
+    assert result["first_barrier"] == "T1"
+    assert result["stop_loss_status"] == "STOP_LOSS_CROSSED_IN_SAMPLED_QUOTES"
+
+
+def test_sampled_barriers_prefer_valid_top_level_values_over_nested_risk():
+    event = datetime(2026, 10, 27, 4, 0)
+    result = outcomes._sampled_stop_loss_outcome(
+        "BUY CE", 100.0,
+        {"sl": 80.0, "t1": 110.0, "t2": 120.0, "t3": 130.0,
+         "risk": {"sl": 90.0, "t1": 105.0, "t2": 115.0, "t3": 125.0}},
+        [(event + timedelta(minutes=1), 106.0)],
+    )
+
+    assert result["target_levels"] == {"T1": 110.0, "T2": 120.0, "T3": 130.0}
+    assert result["stop_loss_status"] == "STOP_NOT_TOUCHED_IN_SAMPLED_QUOTES"
+
 def test_sampled_target_first_is_recorded_before_later_stop():
     event = datetime(2026, 10, 27, 4, 0)
     result = outcomes._sampled_stop_loss_outcome(
@@ -816,3 +872,26 @@ def test_sampled_target_levels_must_be_valid_for_sell_action():
     assert result["first_barrier"] == "T1"
     assert result["targets_before_stop"] == ["T1"]
     assert result["target_levels"] == {"T1": 90.0, "T2": 80.0, "T3": 70.0}
+
+async def test_sampled_sl_window_is_capped_at_derivatives_close(outcome_session):
+    event = datetime(2026, 10, 27, 4, 0)
+    target = event + timedelta(minutes=30)
+    close = event + timedelta(hours=6)
+    sample_end = event + timedelta(hours=7)
+
+    async with outcome_session() as session:
+        outcome = await _grade_sampled_sl_fixture(
+            session,
+            event,
+            target,
+            sample_end,
+            [
+                _quote("NIFTY", close + timedelta(minutes=5), 70),
+            ],
+        )
+
+        barrier = outcome.details["sampled_barrier_outcome"]
+        assert barrier["sampled_quote_count"] == 0
+        assert barrier["status"] == "UNAVAILABLE"
+        assert barrier["reason"] == "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
+        assert outcome.details["sampled_sl_window_end"] == close.isoformat()

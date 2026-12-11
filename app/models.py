@@ -368,50 +368,8 @@ class DailyClosingReport(Base):
     payload = Column(JSON, nullable=False)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
-
-class FuturesCandle(Base):
-    """Persisted broker historical OHLCV candles for a specific futures contract.
-
-    This table is intentionally separate from IntradayOHLC (index spot data).
-    A contract identity is retained so front-month rolls never mix VWAP inputs.
-    """
-    __tablename__ = "futures_candles"
-
-    id = Column(Integer, primary_key=True, index=True)
-    underlying = Column(String, nullable=False, index=True)
-    exchange = Column(String, nullable=False)
-    tradingsymbol = Column(String, nullable=False)
-    instrument_token = Column(String, nullable=False)
-    expiry = Column(String, nullable=False)
-    interval = Column(String, nullable=False, default="ONE_MINUTE")
-    timestamp = Column(DateTime, nullable=False, index=True)
-    open_price = Column("open", Float, nullable=False)
-    high = Column(Float, nullable=False)
-    low = Column(Float, nullable=False)
-    close = Column(Float, nullable=False)
-    volume = Column(Integer, nullable=False, default=0)
-    data_source = Column(String, nullable=False, default="angel_one_historical_candle")
-    fetched_at = Column(DateTime, nullable=False)
-
-    __table_args__ = (
-        UniqueConstraint(
-            "exchange", "instrument_token", "interval", "timestamp",
-            name="uq_futures_candle_contract_interval_timestamp",
-        ),
-        Index(
-            "ix_futures_candles_underlying_timestamp",
-            "underlying", "timestamp",
-        ),
-    )
-
-
 class OpportunityLedger(Base):
-    """Append-only, instrument-agnostic record of detected market opportunities.
-
-    This is deliberately separate from DailySignalLedger: a candidate can be
-    useful for analysis even when entry-risk authority denies a paper entry.
-    No row in this table represents an order or fill.
-    """
+    """Append-only market opportunity observations; never orders or fills."""
     __tablename__ = "opportunity_ledger"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -447,4 +405,36 @@ class OpportunityLedger(Base):
               "segment", "timestamp"),
         Index("ix_opportunity_ledger_action_score",
               "opportunity_action", "quality_score"),
+    )
+
+
+class FuturesCandle(Base):
+    """Contract-scoped broker OHLCV candles; not exchange tick/trade data."""
+    __tablename__ = "futures_candles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    underlying = Column(String, nullable=False, index=True)
+    exchange = Column(String, nullable=False)
+    tradingsymbol = Column(String, nullable=False)
+    instrument_token = Column(String, nullable=False)
+    expiry = Column(String, nullable=False)
+    interval = Column(String, nullable=False, default="ONE_MINUTE")
+    timestamp = Column(DateTime, nullable=False, index=True)
+    open_price = Column("open", Float, nullable=False)
+    high = Column(Float, nullable=False)
+    low = Column(Float, nullable=False)
+    close = Column(Float, nullable=False)
+    volume = Column(Integer, nullable=False, default=0)
+    data_source = Column(String, nullable=False, default="angel_one_historical_candle")
+    fetched_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "exchange", "instrument_token", "interval", "timestamp",
+            name="uq_futures_candle_contract_interval_timestamp",
+        ),
+        Index(
+            "ix_futures_candles_underlying_timestamp",
+            "underlying", "timestamp",
+        ),
     )

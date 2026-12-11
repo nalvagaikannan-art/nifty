@@ -117,9 +117,8 @@ async def lifespan(app: FastAPI):
         run_periodic_forward_paper_outcomes()
     )
 
-    # Persist contract-scoped Angel One 1-minute futures OHLCV for the
-    # broker-candle-derived CAS VWAP estimate. This is low-priority and
-    # does not place orders or claim exchange tick-level VWAP.
+    # Low-priority contract-scoped broker candles for the CAS VWAP estimate.
+    # This collector persists OHLCV only; it never places orders.
     app.state.futures_candle_task = asyncio.create_task(
         run_periodic_futures_candle_collection()
     )

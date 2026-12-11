@@ -147,6 +147,8 @@ def _eligible(row):
     action = str(getattr(row, "action", "") or "").strip().upper()
     if action not in {"BUY CE", "BUY PE"}:
         return False
+    if not canonical_expiry(getattr(row, "expiry", "") or ""):
+        return False
 
     return bool(
         type(capture.get("schema_version")) is int
@@ -365,7 +367,12 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
     try:
         action = str(action or "").strip().upper()
         entry = float(entry_price)
-        stop = float(snapshot.get("sl", risk.get("sl")))
+        raw_stop = snapshot.get("sl")
+        if raw_stop is None or (
+            isinstance(raw_stop, str) and not raw_stop.strip()
+        ):
+            raw_stop = risk.get("sl")
+        stop = float(raw_stop)
     except (TypeError, ValueError):
         result["reason"] = "ENTRY_OR_STOP_LEVEL_MISSING_OR_INVALID"
         return result
@@ -394,7 +401,9 @@ def _sampled_stop_loss_outcome(action, entry_price, snapshot, path_rows, sample_
 
     target_levels = {}
     for name in ("T1", "T2", "T3"):
-        raw = snapshot.get(name.lower(), risk.get(name.lower()))
+        raw = snapshot.get(name.lower())
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raw = risk.get(name.lower())
         try:
             value = float(raw)
             if value > 0:
@@ -497,6 +506,7 @@ async def _grade_matured_horizon(
     session, ledger_row, outcome, event_ts, target_ts, close_utc,
     now_utc, sample_end, entry_classification='FRESH_ENTRY_ALLOWED'
 ):
+    sample_end = min(sample_end, close_utc)
     snapshot = _snapshot(ledger_row)
     capture = _capture(ledger_row)
     action = str(ledger_row.action or "").upper().strip()
@@ -584,8 +594,6 @@ async def _grade_matured_horizon(
         outcome.spot_directional_return_pct = None
         if _positive(entry_spot) is None:
             spot_status = "entry_spot_unavailable"
-        elif target_ts > _cash_close_utc(event_ts):
-            spot_status = "cash_session_closed_before_horizon"
 
     if source and expiry and strike is not None and option_type in ("CE", "PE"):
         option_tolerance = timedelta(minutes=OPTION_TOLERANCE_MINUTES)
@@ -823,14 +831,16 @@ async def _grade_matured_horizon(
     return outcome.status
 
 
-def _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit):
-    """Lock source ledger rows so concurrent graders cannot race inserts/updates.
+def _group_existing_outcomes(existing_rows):
+    """Index outcome rows by ledger ID in one pass."""
+    grouped = defaultdict(list)
+    for item in existing_rows:
+        grouped[item.ledger_id].append(item)
+    return grouped
 
-    PostgreSQL holds these row locks until the batch transaction commits. A
-    second scheduler invocation waits, then reads the first invocation's
-    committed outcome rows before deciding which horizons need creation.
-    SQLite ignores FOR UPDATE and retains its existing single-writer behavior.
-    """
+
+def _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit):
+    """Lock source ledger rows so concurrent graders cannot race inserts/updates."""
     return (
         select(DailySignalLedger)
         .where(
@@ -843,19 +853,11 @@ def _locked_ledger_batch_stmt(cutoff, now_utc, ledger_limit):
     )
 
 
-def _group_existing_outcomes(existing_rows):
-    """Index outcome rows by ledger ID in one pass."""
-    grouped = defaultdict(list)
-    for item in existing_rows:
-        grouped[item.ledger_id].append(item)
-    return grouped
-
-
 async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROWS):
     """Create pending horizon rows, then grade them once their quote window closes.
 
     A horizon is finalized only after its target tolerance window has elapsed.
-    Same-session constraints cap option observations at the contract close; spot data remains capped at 15:30 IST. Finalized outcomes
+    Same-session constraints cap that window at 15:30 IST. Finalized outcomes
     are immutable on later runs, making repeated scheduler calls idempotent.
     """
     now_utc = _utc_naive(now) if now is not None else None

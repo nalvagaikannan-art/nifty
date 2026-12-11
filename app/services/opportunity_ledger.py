@@ -184,4 +184,3 @@ async def list_opportunities(*, days=15, exchange=None, segment=None, symbol=Non
             ],
             "note": "Analysis opportunities only. These rows are not orders, fills, paper trades, or evidence of execution.",
         }
-    
