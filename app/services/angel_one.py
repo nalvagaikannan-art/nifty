@@ -1687,14 +1687,22 @@ class AngelOneSession:
             )
         ]
 
-        # Never accept an index-only or incomplete cache as the new schema.
-        has_sensex_bfo = any(
-            row.get("name") == "SENSEX"
-            and row.get("exch_seg") == "BFO"
+        # Require every supported index family in the daily cache.
+        # This prevents a partial master download from being accepted.
+        required_index_exchanges = {
+            "NIFTY": "NFO",
+            "BANKNIFTY": "NFO",
+            "FINNIFTY": "NFO",
+            "SENSEX": "BFO",
+        }
+        present_index_names = {
+            row.get("name")
+            for row in valid_rows
+            if row.get("name") in required_index_exchanges
+            and row.get("exch_seg") == required_index_exchanges[row.get("name")]
             and row.get("instrumenttype") in ("OPTIDX", "FUTIDX")
             and row.get("expiry")
-            for row in valid_rows
-        )
+        }
         stock_names = {
             str(row.get("name") or "").strip().upper()
             for row in valid_rows
@@ -1709,7 +1717,10 @@ class AngelOneSession:
             and str(row.get("symbol") or "").upper().endswith("-EQ")
         }
 
-        if not has_sensex_bfo or not stock_names.intersection(cash_names):
+        if (
+            present_index_names != set(required_index_exchanges)
+            or not stock_names.intersection(cash_names)
+        ):
             return None
         return valid_rows or None
 

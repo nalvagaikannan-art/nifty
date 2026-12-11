@@ -3,6 +3,7 @@
 These tests use synthetic instrument rows only; no broker or network calls.
 """
 import json
+import pytest
 from datetime import date
 
 from app.services.angel_one import AngelOneSession
@@ -102,6 +103,27 @@ def test_versioned_cache_round_trip_keeps_stock_and_sensex_rows(tmp_path):
     assert any(
         row.get("symbol") == "RELIANCE-EQ" for row in loaded
     )
+
+
+@pytest.mark.parametrize(
+    "missing_index",
+    ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"],
+)
+def test_cache_missing_any_supported_index_is_rejected(tmp_path, missing_index):
+    rows = [
+        row for row in AngelOneSession._filter_instrument_master_rows(_master_rows())
+        if row.get("name") != missing_index
+    ]
+    cache_file = tmp_path / f"missing-{missing_index}.json"
+    today = date(2026, 11, 23)
+
+    AngelOneSession._save_persistent_instrument_cache(
+        cache_file, today, rows
+    )
+
+    assert AngelOneSession._load_persistent_instrument_cache(
+        cache_file, today
+    ) is None
 
 
 def test_legacy_index_only_cache_is_rejected(tmp_path):
