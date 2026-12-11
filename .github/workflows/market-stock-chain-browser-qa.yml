@@ -1,0 +1,40 @@
+name: Market Stock Chain Browser QA
+
+on:
+  push:
+    branches:
+      - qa/market-stock-chain-browser-harness-20261202
+      - nifty-pro-qa
+      - unified-app-worktree
+  pull_request:
+    branches:
+      - nifty-pro-qa
+
+permissions:
+  contents: read
+
+jobs:
+  browser-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install test and browser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          npm install --no-save jquery@3.7.1
+          python -m playwright install --with-deps chromium
+      - name: Run browser regression tests
+        env:
+          TRADING_MODE: paper
+          LIVE_TRADING_ENABLED: "false"
+          ALLOW_CRED_WRITE: "0"
+        run: python -m pytest -q tests/test_market_stock_option_chain_browser.py

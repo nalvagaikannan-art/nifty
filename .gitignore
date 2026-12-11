@@ -3,3 +3,17 @@ __pycache__/
 .pytest_cache/
 data/
 .env
+
+# Virtual environment
+venv/
+
+# Logs
+logs/
+
+# Backup files
+*.bak
+*.bak-*
+*.bak_*
+
+# Local browser-test dependencies
+node_modules/
