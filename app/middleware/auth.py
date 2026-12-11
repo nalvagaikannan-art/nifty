@@ -10,10 +10,18 @@ from app.config import settings
 
 
 class AppAuthMiddleware(BaseHTTPMiddleware):
-    """Protect all app surfaces; leave only the non-sensitive health probe public."""
+    """Protect app surfaces; expose only health and required PWA bootstrap assets."""
+
+    PUBLIC_PATHS = frozenset({
+        "/healthz",
+        "/sw.js",
+        "/static/manifest.json",
+        "/static/icons/icon-192.png",
+        "/static/icons/icon-512.png",
+    })
 
     async def dispatch(self, request, call_next):
-        if request.url.path == "/healthz" or request.method == "OPTIONS":
+        if request.url.path in self.PUBLIC_PATHS or request.method == "OPTIONS":
             return await call_next(request)
 
         username = settings.app_auth_username

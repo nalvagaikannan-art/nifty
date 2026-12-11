@@ -4,16 +4,10 @@
 // BUG FIX (2026-08-22): bumped v1 -> v2 so browsers that already installed
 // the old (broken) service worker register this fixed one instead of
 // continuing to run the cached old version indefinitely.
-const CACHE_NAME = 'nifty-pro-auth-v4';
+const CACHE_NAME = 'nifty-pro-auth-v5';
 
 // App shell: static assets that rarely change
 const SHELL_URLS = [
-  '/',
-  '/dashboard',
-  '/market',
-  '/options',
-  '/analysis',
-  '/settings',
   '/static/css/style.css',
   '/static/js/app.js',
   '/static/js/charts.js',

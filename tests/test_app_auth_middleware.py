@@ -64,3 +64,25 @@ def test_production_fails_closed_without_auth_config(monkeypatch):
     monkeypatch.setattr(settings, "app_auth_password", None)
     response = TestClient(app).get("/private")
     assert response.status_code == 503
+
+
+@pytest.mark.parametrize("path", [
+    "/sw.js",
+    "/static/manifest.json",
+    "/static/icons/icon-192.png",
+    "/static/icons/icon-512.png",
+])
+def test_required_pwa_bootstrap_assets_are_public(auth_app, path):
+    response = auth_app.get(path)
+    assert response.status_code == 404  # Auth passed; fixture has no asset route.
+
+
+@pytest.mark.parametrize("path", [
+    "/static/css/style.css",
+    "/static/js/app.js",
+    "/dashboard",
+    "/api/dashboard",
+])
+def test_other_static_pages_and_apis_remain_protected(auth_app, path):
+    response = auth_app.get(path)
+    assert response.status_code == 401
