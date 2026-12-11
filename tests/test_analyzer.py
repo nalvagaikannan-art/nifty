@@ -208,19 +208,21 @@ async def test_expiry_param_is_forwarded_to_option_chain_fetch():
 
 
 @pytest.mark.asyncio
-async def test_different_expiries_do_not_share_a_cache_entry():
-    """get_full_market_overview is @async_cache'd by its args — picking a
-    different expiry for the same symbol must be a cache miss (fresh
-    fetch), not silently return the previously-cached expiry's data."""
+async def test_different_expiries_do_not_share_a_cache_entry(monkeypatch):
+    """Different expiries miss; repeating an expiry hits within a deterministic TTL."""
+    # The real analyzer pipeline can take longer than the 45s production TTL
+    # because its mocked multi-timeframe path deliberately spaces broker calls.
+    # Freeze cache time so this unit test checks key separation, not wall-clock speed.
+    monkeypatch.setattr("app.utils.cache.time.time", lambda: 1_000_000.0)
     fetcher = _mock_fetcher()
     analyzer = MarketAnalyzer(fetcher=fetcher)
 
     await analyzer.get_full_market_overview("NIFTY", expiry="28-Aug-2025")
     await analyzer.get_full_market_overview("NIFTY", expiry="04-Sep-2025")
 
-    assert fetcher.get_spot.call_count == 2  # one real fetch per distinct expiry, no cache hit
+    assert fetcher.get_spot.call_count == 2  # distinct expiries must fetch independently
 
-    # Same symbol + same expiry again, within the TTL window → cache hit, no new fetch.
+    # Same symbol + same expiry → cache hit while the frozen clock remains inside TTL.
     await analyzer.get_full_market_overview("NIFTY", expiry="28-Aug-2025")
     assert fetcher.get_spot.call_count == 2
 
