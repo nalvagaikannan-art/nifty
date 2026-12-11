@@ -396,27 +396,38 @@ async def test_postgres_forward_outcome_foreign_key_cascade():
         await engine.dispose()
 
 @pytest.mark.asyncio
-async def test_postgres_concurrent_scheduler_runs_serialize_outcome_creation(
-    monkeypatch,
-):
-    """Concurrent app graders must serialize on source ledger row locks."""
+async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
+    """Both concurrent graders must wait on a real PostgreSQL row lock."""
     database_url = os.getenv("POSTGRES_TEST_URL")
     if not database_url:
         pytest.skip("POSTGRES_TEST_URL is not configured")
 
-    ledger_key = f"qa-postgres-scheduler-lock-{uuid.uuid4().hex}"
+    ledger_key = f"qa-postgres-deterministic-lock-{uuid.uuid4().hex}"
     event_ts = datetime(2026, 12, 4, 4, 0)  # 09:30 IST, UTC-naive
     run_at = event_ts + timedelta(minutes=1)
-    engine = create_async_engine(database_url, pool_pre_ping=True)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    app_name = f"qa_sched_lock_{uuid.uuid4().hex[:16]}"
+    admin_name = f"{app_name}_admin"
 
-    # This test isolates the transaction/locking behavior from the separate
-    # strategy-risk eligibility contract already covered by unit tests.
+    engine = create_async_engine(
+        database_url,
+        pool_pre_ping=True,
+        connect_args={"server_settings": {"application_name": app_name}},
+    )
+    holder_engine = create_async_engine(database_url, pool_pre_ping=True)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    holder_sessions = async_sessionmaker(holder_engine, expire_on_commit=False)
+
     monkeypatch.setattr(outcome_service, "AsyncSessionLocal", sessions)
     monkeypatch.setattr(outcome_service, "_eligible", lambda row: True)
 
+    admin = None
+    holder_session = None
+    tasks = []
+    ledger_created = False
+
     try:
         await initialize_database_schema(engine, Base.metadata)
+
         async with sessions() as session:
             session.add(
                 DailySignalLedger(
@@ -436,11 +447,73 @@ async def test_postgres_concurrent_scheduler_runs_serialize_outcome_creation(
                 )
             )
             await session.commit()
+            ledger_created = True
 
-        first, second = await asyncio.gather(
-            outcome_service.process_forward_paper_outcomes(now=run_at),
-            outcome_service.process_forward_paper_outcomes(now=run_at),
+        # Hold the source row lock in a separate PostgreSQL connection.
+        holder_session = holder_sessions()
+        locked_id = await holder_session.scalar(
+            select(DailySignalLedger.id)
+            .where(DailySignalLedger.ledger_key == ledger_key)
+            .with_for_update()
         )
+        assert locked_id is not None
+
+        from sqlalchemy.engine import make_url
+        parsed_url = make_url(database_url)
+        admin = await asyncpg.connect(
+            user=parsed_url.username,
+            password=parsed_url.password,
+            host=parsed_url.host,
+            port=parsed_url.port or 5432,
+            database=parsed_url.database,
+            server_settings={"application_name": admin_name},
+        )
+
+        tasks = [
+            asyncio.create_task(
+                outcome_service.process_forward_paper_outcomes(now=run_at)
+            ),
+            asyncio.create_task(
+                outcome_service.process_forward_paper_outcomes(now=run_at)
+            ),
+        ]
+
+        async def wait_for_both_lock_waiters():
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 10
+            last_count = 0
+
+            while loop.time() < deadline:
+                last_count = await admin.fetchval(
+                    """
+                    SELECT count(*)
+                    FROM pg_stat_activity
+                    WHERE application_name = $1
+                      AND datname = current_database()
+                      AND state = 'active'
+                      AND wait_event_type = 'Lock'
+                    """,
+                    app_name,
+                )
+                if last_count >= 2:
+                    return last_count
+                await asyncio.sleep(0.05)
+
+            raise AssertionError(
+                "Both scheduler connections did not reach PostgreSQL "
+                f"lock wait; observed waiters={last_count}"
+            )
+
+        await asyncio.wait_for(wait_for_both_lock_waiters(), timeout=11)
+
+        # Releasing this transaction allows both scheduler runs to proceed.
+        await holder_session.commit()
+
+        first, second = await asyncio.wait_for(
+            asyncio.gather(*tasks),
+            timeout=20,
+        )
+
         assert first["ledger_rows_seen"] == 1
         assert second["ledger_rows_seen"] == 1
         assert first["outcome_rows_created"] + second["outcome_rows_created"] == 5
@@ -457,14 +530,34 @@ async def test_postgres_concurrent_scheduler_runs_serialize_outcome_creation(
                     .order_by(ForwardPaperOutcome.horizon_minutes)
                 )
             ).all()
-            assert [row.horizon_minutes for row in rows] == [5, 10, 15, 30, 60]
-            assert all(row.status == "pending" for row in rows)
+
+        assert [row.horizon_minutes for row in rows] == [5, 10, 15, 30, 60]
+        assert all(row.status == "pending" for row in rows)
+
     finally:
-        async with sessions() as session:
-            await session.execute(
-                delete(DailySignalLedger).where(
-                    DailySignalLedger.ledger_key == ledger_key
-                )
-            )
-            await session.commit()
-        await engine.dispose()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        if holder_session is not None:
+            if holder_session.in_transaction():
+                await holder_session.rollback()
+            await holder_session.close()
+
+        if admin is not None:
+            await admin.close()
+
+        try:
+            if ledger_created:
+                async with sessions() as session:
+                    await session.execute(
+                        delete(DailySignalLedger).where(
+                            DailySignalLedger.ledger_key == ledger_key
+                        )
+                    )
+                    await session.commit()
+        finally:
+            await holder_engine.dispose()
+            await engine.dispose()

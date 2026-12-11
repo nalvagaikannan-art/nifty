@@ -109,7 +109,7 @@ async def dashboard_daily_closing_report():
             "report": row.payload if isinstance(row.payload, dict) else {},
         }
 
-    # Backward compatibility for any report saved before the dedicated table existed.
+    # Backward compatibility for reports saved before the dedicated table existed.
     async with AsyncSessionLocal() as session:
         legacy = (
             await session.execute(

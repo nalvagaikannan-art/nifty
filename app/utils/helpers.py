@@ -113,18 +113,22 @@ def parse_timestamp_ist(value):
 # Weekday holidays only — dates that already fall on Sat/Sun are omitted since
 # is_market_hours_ist() already returns False for weekends regardless.
 #
-# Source: NSE's official Market Timings & Holidays page:
-# https://www.nseindia.com/resources/exchange-communication-holidays
-# The 2026 entries below match NSE's published 2026 equity/F&O calendar.
+# Source: NSE's official published calendar (verified against
+# https://www.angelone.in/nse-holidays for 2026 as of Aug 2026).
 #
-# IMPORTANT: As checked on 2026-12-05, NSE's official holiday page still
-# displays the 2026 calendar; no official 2027 trading-holiday circular was
-# available there. Third-party estimates are not exchange calendars. Do not
-# infer or fabricate 2027 closures; keep the year absent until NSE publishes
-# its circular. See the explicit fallback behavior in is_market_hours_ist().
+# IMPORTANT: NSE typically publishes each year's holiday circular around
+# November/December of the *preceding* year. As of Aug 2026 (this codebase's
+# last update), NSE has NOT yet published an official 2027 calendar — third
+# party "Indian holidays 2027" lists exist but are generic national-holiday
+# lists, not NSE's specific trading-holiday circular (they don't match:
+# e.g. general lists include Makar Sankranti / Hindi Diwas, which are not
+# NSE trading holidays, while omitting NSE-specific ones like Ram Navami).
+# Fabricating those dates here would be worse than leaving the year absent —
+# see the fallback behavior in is_market_hours_ist() below.
 #
-# ACTION REQUIRED: check the official NSE page when the next year's circular
-# is published, then add a new `NSE_HOLIDAYS[<year>] = {...}` entry below.
+# ACTION REQUIRED EACH DECEMBER: once NSE publishes the next year's circular
+# (check https://www.nseindia.com/resources/exchange-communication-holidays),
+# add a new `NSE_HOLIDAYS[<year>] = {...}` entry below.
 NSE_HOLIDAYS = {
     2026: {
         date(2026, 1, 26),   # Republic Day
@@ -145,9 +149,8 @@ NSE_HOLIDAYS = {
         # Note: Oct 21, 2026 (Wed) is a special Muhurat Trading session on
         # Diwali Laxmi Pujan — NOT a full holiday, deliberately excluded.
     },
-    # 2027: not yet published by NSE as checked on 2026-12-05 — add here
-    # once the official exchange circular is available. Until then, years
-    # with no entry fall
+    # 2027: not yet published by NSE as of this codebase's last update (Aug
+    # 2026) — add here once available. Until then, years with no entry fall
     # back to a weekday+trading-hours-only check (see below), which will
     # incorrectly treat holidays in that year as open days. This is
     # preferable to guessing wrong dates.

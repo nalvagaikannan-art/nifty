@@ -116,3 +116,21 @@ def test_dashboard_status_response_exposes_cash_and_derivatives_separately(monke
     assert response.derivatives_chain_open is True
     assert response.ai_provider_configured is True
     assert response.angel_one_connected is True
+
+
+def test_cas2_past_expiry_index_contract_fails_closed_to_1530():
+    assert derivative_session_close_ist(
+        date(2026, 12, 7), symbol="NIFTY", expiry="04DEC2026"
+    ) == time(15, 30)
+
+
+def test_cas2_unknown_index_symbol_fails_closed_to_1530():
+    assert derivative_session_close_ist(
+        date(2026, 12, 7), symbol="UNKNOWN", expiry="10DEC2026"
+    ) == time(15, 30)
+
+
+def test_cas2_day_before_effective_date_keeps_1530_close():
+    assert derivative_session_close_ist(
+        date(2026, 12, 6), symbol="NIFTY", expiry="10DEC2026"
+    ) == time(15, 30)

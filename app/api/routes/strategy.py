@@ -1374,12 +1374,12 @@ async def strike_recommendation(
     iv_info = final_action["iv_info"]
     whipsaw_result = final_action["whipsaw_result"]
 
+    signal_strength = dec.get("signal_strength", dec.get("confidence", 0))
     # Preserve the scored candidate before the independent entry gate can
     # convert the display/action to WAIT. This is analysis-only evidence.
     opportunity_candidate = str(best or "WAIT").upper().strip()
     opportunity_score = best_score
 
-    signal_strength = dec.get("signal_strength", dec.get("confidence", 0))
     market_bias = dec.get("market_bias", "Sideways")
 
     # ── V3: independent entry-quality gate ────────────────────────────────
@@ -2367,9 +2367,9 @@ async def strike_recommendation(
                     best, lifecycle_state, lifecycle_active, fresh_entry_allowed
                 )
             ),
+        "v2_trade_levels":   (v2_trade_levels) if fresh_entry_allowed else None,
         "fresh_entry_allowed": bool(fresh_entry_allowed),
         "entry_risk_status": "APPROVED" if fresh_entry_allowed else "ANALYSIS_ONLY",
-        "v2_trade_levels":   (v2_trade_levels) if fresh_entry_allowed else None,
         "v2_risk":           (v2_risk) if fresh_entry_allowed else None,
         "entry_risk_authority": _entry_risk_authority,
         "win_probability":   None,

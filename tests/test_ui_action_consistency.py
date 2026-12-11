@@ -173,4 +173,3 @@ def test_dashboard_specific_wait_reasons_precede_generic_gate_fallback():
     assert "market_regime_no_trade_reason_ta" in reasons_array
     assert reasons_array.index("Array.isArray(d.wait_reasons)") < reasons_array.index("market_regime_no_trade_reason_ta")
     assert "Directional factors are hidden" not in blocked
-

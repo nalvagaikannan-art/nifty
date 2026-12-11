@@ -2,10 +2,16 @@
 
 Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not deployment authorization.
 
-## Release candidate
-- Consolidated integration PR: #27
-- Candidate branch: `qa/cas2-expiry-aware-market-session-20261205`
-- Current candidate HEAD: `76072ca35bb36b0d3cf3b01b8ac705bd6bc0de23`
+## Historical release candidate snapshot (2026-12-08)
+- Consolidated integration PR: #29 — **merged** into `qa/integration-merge-candidate-20261204`
+- Candidate branch: `qa/integration-merge-candidate-20261204`
+- Merge commit / current candidate SHA: `3428d859bb9f752e7cd037ce8b5b48b9e8d85ede`
+- PR #29 source head before merge: `4cea529ed5ef1c3e7f66ab7776cd848c5f4907d3`
+- Merge time: 2026-12-08 11:56:56 UTC
+- Merge-commit GitHub Actions run: `48054693177` — **completed successfully**; Python test suite job completed successfully and all 17 workflow steps passed.
+- CI run: https://github.com/nalvagaikannan-art/nifty/actions/runs/48054693177
+- This is the QA integration candidate branch, **not Production/main**.
+- Earlier 2026-12-05 candidate `76072ca35bb36b0d3cf3b01b8ac705bd6bc0de23` and PR #27 are historical audit references only.
 - Current production host: OCI Mumbai Ubuntu 24.04 ARM
 - Production repository: `/home/ubuntu/nifty`
 - Production service: `nifty`, port 8000
@@ -15,10 +21,11 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 
 Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYMENT.md`. This release candidate targets the existing OCI production application, not a new Render service/database.
 
-## Current verified evidence
-- PR #27 remains open and unmerged.
-- GitHub reports the candidate branch mergeable; that is not release approval.
-- Both full Python CI runs for code HEAD `38cdd1922d5514af6df2145f90fbc35f2990809f` completed successfully (PR run `47524614733`, push run `47524610594`).
+## Historical verified evidence snapshot (2026-12-08)
+- PR #29 is merged into the QA integration candidate branch; it has **not** been deployed to OCI Production.
+- The merge commit `3428d859bb9f752e7cd037ce8b5b48b9e8d85ede` passed GitHub Actions run `48054693177` (Python test suite job: success; all 17 workflow steps: success).
+- The earlier 2026-12-05 CI runs and PR #27 details below are retained as historical evidence, not the current candidate status.
+- CI success proves the automated test suite for this commit; it does not replace production-database rehearsal, live-provider validation, authenticated host smoke tests, or rollback rehearsal.
 - The documentation-only commit `602018cb` updates this release gate; it does not change application code.
 - The ORM diff in PR #27 adds four new tables (`shadow_paper_outcomes`, `daily_closing_reports`, `futures_candles`, `opportunity_ledger`) and does not modify columns on existing ORM tables. Startup `metadata.create_all` can create missing tables and their indexes, but it does not migrate changed columns on an existing table. Therefore no column migration is currently evidenced by the PR model diff; still rehearse creation of these new tables against a copy of the actual production DB before release.
 - PostgreSQL CI tests cover fresh schema creation, persistence across engine restart, backup/restore, and concurrency. They do not prove SQLite-specific behavior on the existing OCI database.
@@ -26,8 +33,8 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Multiple browser tabs in one app process share the app-level DataFetcher and Angel One singleton.
 - Cross-process Angel One rate limiting and distributed single-flight are not implemented/verified. Keep production at one application worker/instance unless a shared distributed broker limiter is implemented and tested.
 
-## Mandatory blockers before production deployment
-1. **SQLite production-copy rehearsal:** take a consistent copy of the current DB, run the candidate startup schema initializer against the copy, confirm the four new tables and indexes are created, run `PRAGMA quick_check`, and compare all existing ledger/outcome/history row counts and key uniqueness before/after. Stop if any existing table/column differs unexpectedly.
+## Mandatory blockers before production deployment (current status updated 2026-12-10)
+1. **SQLite production-copy rehearsal — SATISFIED for the verified 2026-12-10 backup and current candidate patch.** See the 2026-12-10 validation update below. Repeat if the production DB changes before the approved maintenance window.
 2. **Data-preservation backup:** at the approved maintenance window, quiesce writers, take a consistent SQLite backup, record SHA-256, run `PRAGMA quick_check`, and retain the existing OCI boot-volume backup. Do not overwrite or discard the original DB.
 3. **Four-symbol live-data validation:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX each require real-provider checks for exchange/token mapping, expiry, lot size, spot, option chain, quote freshness, and WebSocket timestamp. Fixtures alone are insufficient. Any symbol failure blocks release.
 4. **MCX/BSE scope validation:** MCX futures routes are read-only analysis and opportunity logging; MCX OPTFUT is only a read-only quote probe, not a full options analysis engine. There is no BSE-specific analysis router in the audited app route registration, so BSE individual F&O analysis must be shown as unavailable/not validated (never as a working call engine). Validate actual MCX contracts and candles against live provider data before advertising MCX coverage.
@@ -56,7 +63,28 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - No live-provider verification has been performed for the four indices in this audit. NIFTY, BANKNIFTY, FINNIFTY, and especially SENSEX BFO remain mandatory live validation gates. Do not treat code mapping or fixtures as provider validation.
 
 
-## SQLite startup schema rehearsal and latest CI (2026-12-05)
+## Current release candidate (2026-12-11)
+
+- Latest integration baseline: PR #31 merged into `v2-institutional-upgrade`, merge SHA `5bb762252b92be50ea8dd6ba4bcbc51f26224a98`.
+- Release candidate branch: `release/candidate-20261210`.
+- Candidate base SHA: `35f8584f15833279873c27331f9f80ac66eb078d`.
+- Candidate working HEAD before commit: `0331dcc3ad1329299dcf70409473a9e1d1fab64a`.
+- The staged candidate patch contains 20 files (470 insertions, 133 deletions). It is not yet an immutable candidate commit.
+- Exact-SHA GitHub Actions CI is pending for this patch.
+- Current observed OCI service: `nifty`, port 8001. This does not mean the candidate is deployed.
+- Production access remains private. No live trading is authorized.
+
+## Current verified evidence (2026-12-11)
+
+- Candidate staged diff check: passed.
+- Candidate full test suite: **882 passed, 5 skipped, 1 warning** in 37.40 seconds.
+- The revised PostgreSQL row-lock integration test checks that both scheduler connections reach PostgreSQL lock waits before the holder transaction is released. The full-suite result alone does not prove this test ran against a real PostgreSQL database; confirm the `POSTGRES_TEST_URL` execution/skip status.
+- Actual-production-backup SQLite rehearsal remains satisfied for the verified 2026-12-10 backup and candidate schema initializer, as recorded below.
+- Live-provider, MCX/BSE scope, authenticated OCI browser, paper-only fail-closed, and rollback gates remain outstanding.
+- The user has authorized candidate commit and CI work only. Merge, deployment, service restart, production schema initialization, and production writes remain separately unauthorized.
+- **Release status remains NOT APPROVED FOR DEPLOYMENT.**
+
+## Historical SQLite startup schema rehearsal and CI (audit snapshot: 2026-12-05)
 - Candidate HEAD: `76072ca35bb36b0d3cf3b01b8ac705bd6bc0de23`.
 - Added `test_real_sqlite_schema_initialization_preserves_existing_rows_and_is_idempotent` using a disposable temporary SQLite file and the real application SQLAlchemy metadata/startup initializer.
 - The test verifies an existing `daily_signal_ledger` row remains present, existing table columns remain unchanged, the four newly introduced tables are created, `PRAGMA quick_check` returns `ok`, and a second initialization remains idempotent.
@@ -64,9 +92,62 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - **Scope limitation:** this is a synthetic disposable SQLite-file rehearsal. The actual 3.35-GB production database backup has not been opened or tested by this candidate. Mandatory blocker #1 remains open until an offline rehearsal is completed against a verified copy of the actual production backup. No production database or service was accessed or changed.
 
 
-## Offline SQLite production-copy rehearsal tool (2026-12-05)
+## Historical offline SQLite production-copy rehearsal tool status (audit snapshot: 2026-12-05)
 - Added `scripts/verify_sqlite_release_copy.py` to the consolidated PR branch. It opens the supplied backup in SQLite read-only mode, checks source integrity and SHA-256, makes a separate temporary clone with SQLite's backup API, and runs the actual candidate startup schema initializer only against that clone.
 - It compares critical ledger/outcome/history row counts before and after, checks daily ledger-key uniqueness, confirms existing schema objects and existing table column definitions are preserved, and verifies the four candidate tables and their declared indexes.
 - The script requires at least 1.25x the backup size plus 512 MiB free in the selected workspace and refuses a non-empty WAL sidecar. It deletes its temporary clone when finished. The original backup is never used as the initializer target.
-- **Not yet executed against the user's 3.35-GB backup.** No local backup file was accessible to this session; the tool is prepared for execution on the user's Windows machine from the candidate checkout. This does not change the release gate status.
-- CI for the latest script commit `6366b839e66310fe76f02f6de00d22e42441e9cd` has not yet been confirmed. Do not treat the script as CI-verified until a run for that exact commit passes.
+- **Historical status as of 2026-12-05:** rehearsal had not yet been executed against the then-current Production database backup. This was superseded by the successful actual-backup rehearsal recorded on 2026-12-10.
+- The script is included in the consolidated candidate and the merged candidate's full CI run `48054693177` passed. That CI result does not constitute a rehearsal against the live 3.6-GB Production database.
+
+
+## Historical merge and release-gate reconciliation (audit snapshot: 2026-12-08)
+- PR #29, “Release: institutional NIFTY analyzer integration”, was merged into the QA candidate branch `qa/integration-merge-candidate-20261204`; merge commit `3428d859bb9f752e7cd037ce8b5b48b9e8d85ede`.
+- Merge commit CI run `48054693177` completed successfully on 2026-12-08 11:58:47 UTC. The Python test suite job and all 17 workflow steps reported success.
+- This updates the candidate identity and CI evidence only. It does not mean the candidate is approved for Production.
+- Production remains the existing OCI application at `/home/ubuntu/nifty`, service `nifty`; Production branch/worktree and SQLite database have not been modified by this merge or this documentation update.
+- The current Production database is approximately 3.6 GB. The available Windows C: and E: free space and Production root free space are insufficient for the release script's required 1.25x-plus-512-MiB workspace. The 2026-12-04 local SQLite backup and OCI boot-volume backup are historical only; neither is a current 2026-12-08 database backup.
+- Do not create a full temporary SQLite clone on the Production root disk or `/dev/shm`; do not delete existing backups or application data to make room. A safe current consistent backup and offline rehearsal path remains to be established.
+- **Historical status as of 2026-12-08:** the current consistent DB backup and SQLite copy rehearsal were still outstanding. The DB backup/rehearsal gate was subsequently satisfied on 2026-12-10; the other gates are tracked in the current validation update below.
+- **Release status remains NOT APPROVED FOR DEPLOYMENT.** No OCI deployment, service restart, Production schema initialization, or Production write is authorized by this update.
+
+
+## Exact merge-commit test result (2026-12-08)
+- Retrieved the completed job log for workflow run `48054693177`, job `147437057799` (“Python test suite”).
+- Exact pytest result on merge commit `3428d859bb9f752e7cd037ce8b5b48b9e8d85ede`: **882 passed, 1 warning in 30.98 seconds**.
+- The pytest warning is the unset `asyncio_default_fixture_loop_scope` configuration in `pytest-asyncio`; the log also reports Google's Python 3.11 support lifecycle notice for `google.api_core`. GitHub runner actions emitted Node.js 20 deprecation notices.
+- These are maintenance warnings, not test failures. Track explicit pytest-asyncio fixture-loop configuration, supported Python runtime planning, and GitHub Actions Node 24-compatible action upgrades separately. Do not silently count warnings as failures or treat them as production validation.
+
+## Release candidate validation update (2026-12-10)
+
+- Current working candidate branch: `release/candidate-20261210`.
+- Candidate base commit: `35f8584f15833279873c27331f9f80ac66eb078d` (`release: integrate NIFTY Pro application and CAS 2.0`).
+- Candidate changes are currently an uncommitted working-tree patch. No immutable candidate commit SHA exists yet. Do not describe the base commit alone as the fully validated candidate.
+- `git diff --check`: passed.
+- Full non-browser test suite on the candidate: 864 passed, 5 skipped. Browser test files were excluded because the OCI QA host lacks the required browser test dependencies.
+- Focused release tests: 70 passed, 5 skipped. The skipped tests are reported by pytest; they are not counted as passes.
+- Actual production SQLite backup offline rehearsal: PASS.
+  - Backup: `/mnt/nifty-release-rehearsal/production-maintenance-20261210/analyzer.db`
+  - SHA-256 before and after rehearsal: `ee0daab9b8fb70bf13b7f917ecd46e816d1627eafbd1ccbbd11ceea663d6d03a`
+  - `PRAGMA quick_check`: passed.
+  - Critical row counts preserved: daily_signal_ledger 1963; forward_paper_outcomes 595; shadow_paper_outcomes 70; signal_history 80; intraday_ohlc 19817.
+  - Four new tables and their declared indexes verified on the isolated clone.
+  - 47 existing schema objects and 12 existing table column definitions preserved.
+  - Source backup was not modified. Production host/service was not accessed by the rehearsal.
+- The SQLite production-copy rehearsal gate is satisfied for this verified backup and candidate schema initializer. This does not authorize production schema initialization.
+
+### Remaining mandatory release gates
+
+1. Real-provider validation for NIFTY, BANKNIFTY, FINNIFTY, and SENSEX remains outstanding.
+2. Live MCX contract/candle validation and explicit BSE scope validation remain outstanding.
+3. Authenticated OCI dashboard, protected-route, Tamil UI, Call Tracker, and responsive-browser smoke tests remain outstanding.
+4. Candidate paper-only fail-closed behavior must be verified before deployment; no real order may be placed.
+5. Rollback rehearsal and approved maintenance-window procedure remain outstanding.
+6. Freeze and record an immutable candidate commit SHA, then obtain green CI for that exact SHA before any deployment decision.
+
+### Production runtime identity caution
+
+- The observed running service working directory is `/home/ubuntu/nifty-release-11420a2`, as configured by the systemd override.
+- That runtime directory has no Git repository metadata and contains modified files. Its exact running state is therefore not represented by an immutable Git commit.
+- Do not overwrite, restart, or deploy over this runtime until its code identity and rollback target are explicitly established.
+
+**Release status remains NOT APPROVED FOR DEPLOYMENT.** Candidate commit and CI work is authorized. Merge, deployment, service restart, production schema initialization, and production writes remain unauthorized unless separately approved by the user.

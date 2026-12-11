@@ -218,16 +218,11 @@ async def run_periodic_live_market_snapshots() -> None:
         await asyncio.sleep(LIVE_MARKET_SNAPSHOT_INTERVAL_SEC)
 
 
-OPTION_CHAIN_SNAPSHOT_ROTATION_INTERVAL_SEC = 15.0
-OPTION_CHAIN_SNAPSHOT_START_DELAY_SEC = 45.0
-OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC = 60.0
-OPTION_CHAIN_SNAPSHOT_FOREGROUND_GRACE_SEC = 2.0
 IST = ZoneInfo("Asia/Kolkata")
 
 def _is_option_chain_market_hours_ist(now=None):
     """Mixed-expiry index chains can remain active to the derivatives close."""
-    # Preserve the existing cash-session authority (and test overrides) during
-    # 09:15-15:30; apply the extra calendar window only after cash CTS closes.
+    # Preserve the existing cash-session authority and test overrides.
     if now is None and is_market_hours_ist():
         return True
     now = now.astimezone(IST) if now else datetime.now(IST)
@@ -238,6 +233,10 @@ def _is_option_chain_market_hours_ist(now=None):
     market_close = now.replace(hour=close_time.hour, minute=close_time.minute, second=0, microsecond=0)
     return market_open <= now <= market_close
 
+OPTION_CHAIN_SNAPSHOT_ROTATION_INTERVAL_SEC = 15.0
+OPTION_CHAIN_SNAPSHOT_START_DELAY_SEC = 45.0
+OPTION_CHAIN_SNAPSHOT_CLOSED_RECHECK_SEC = 60.0
+OPTION_CHAIN_SNAPSHOT_FOREGROUND_GRACE_SEC = 2.0
 
 
 async def _wait_for_option_chain_foreground_grace() -> None:
@@ -480,9 +479,6 @@ async def run_periodic_paper_capture(analyzer: MarketAnalyzer) -> None:
 
     cycle_index = 0
     while True:
-        # Mixed-expiry index options remain tradable until the derivatives
-        # close after cash CTS ends. The strategy route's own freshness and
-        # entry-authority gates still decide whether a new call is permitted.
         if not _is_option_chain_market_hours_ist():
             await asyncio.sleep(PAPER_CAPTURE_CLOSED_RECHECK_SEC)
             continue

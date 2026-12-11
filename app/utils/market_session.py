@@ -47,7 +47,7 @@ def derivative_session_close_ist(
         return CASH_SESSION_CLOSE
 
     expiry_date = _parse_expiry_date(expiry)
-    if expiry_date is None or expiry_date == session_date:
+    if expiry_date is None or expiry_date <= session_date:
         return CASH_SESSION_CLOSE
     return DERIVATIVE_SESSION_CLOSE
 

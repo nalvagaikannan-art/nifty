@@ -151,7 +151,16 @@ class AIEngine:
             started = time.perf_counter()
             try:
                 text = await self._call(provider, prompt)
-                parsed = self._parse(text)
+                try:
+                    parsed = self._parse(text)
+                except json.JSONDecodeError:
+                    if provider != "gemini":
+                        raise
+                    logger.warning(
+                        "Gemini response JSON parsing failed; retrying once"
+                    )
+                    retry_text = await self._call(provider, prompt)
+                    parsed = self._parse(retry_text)
                 ai_agrees = parsed.get("market_bias", "") == decision.get("market_bias", "").upper()
                 parsed["rule_market_bias"] = decision.get("market_bias")
                 parsed["bull_score"] = decision.get("bull_score", 0)

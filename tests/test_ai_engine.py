@@ -1,3 +1,4 @@
+import json
 import pytest
 from app.services.ai_engine import AIEngine
 from app.exceptions import AIProviderError
@@ -193,3 +194,42 @@ async def test_all_provider_failures_do_not_expose_raw_errors(monkeypatch):
 
     assert "openai-secret" not in str(exc.value)
     assert "api_key" not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_gemini_json_parse_failure_retries_once(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini-secret")
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    monkeypatch.setattr(settings, "deepseek_api_key", None)
+    monkeypatch.setattr(settings, "ai_provider", "gemini")
+    monkeypatch.setattr("app.services.ai_engine.GEMINI_ENABLED", True)
+    engine = AIEngine()
+    calls = []
+    recorded = []
+
+    async def fake_call(provider, prompt):
+        calls.append(provider)
+        return f"response-{len(calls)}"
+
+    def fake_parse(raw):
+        if raw == "response-1":
+            raise json.JSONDecodeError("invalid JSON", raw, 0)
+        return {
+            "market_bias": "SIDEWAYS", "risk": "Medium",
+            "bullish_probability": 50, "bearish_probability": 50,
+            "preferred_side": "NONE", "reason": "test",
+        }
+
+    async def fake_record(provider, outcome, latency_ms, error_category=None, attempt_number=1):
+        recorded.append((provider, outcome, error_category, attempt_number))
+
+    monkeypatch.setattr(engine, "_call", fake_call)
+    monkeypatch.setattr(engine, "_parse", fake_parse)
+    monkeypatch.setattr(engine, "_record_provider_event", fake_record)
+
+    result = await engine.analyze_market({"decision": {"market_bias": "SIDEWAYS"}})
+
+    assert result["_provider"] == "gemini"
+    assert calls == ["gemini", "gemini"]
+    assert recorded == [("gemini", "success", None, 1)]
