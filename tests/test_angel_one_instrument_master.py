@@ -56,6 +56,16 @@ def _master_rows():
             "instrumenttype": "OPTSTK", "expiry": "31DEC2099",
             "token": "BAD-INDEX-STOCK", "symbol": "NIFTY31DEC2099CE",
         },
+        {
+            "name": "GOLDPETAL", "exch_seg": "MCX",
+            "instrumenttype": "FUTCOM", "expiry": "31DEC2099",
+            "token": "MCX-FUT-GOLDPETAL", "symbol": "GOLDPETAL31DEC2099FUT",
+        },
+        {
+            "name": "COPPER", "exch_seg": "MCX",
+            "instrumenttype": "OPTFUT", "expiry": "31DEC2099",
+            "token": "MCX-OPT-COPPER", "symbol": "COPPER31DEC2099CE",
+        },
     ])
     return rows
 
@@ -103,6 +113,11 @@ def test_versioned_cache_round_trip_keeps_stock_and_sensex_rows(tmp_path):
     assert any(
         row.get("symbol") == "RELIANCE-EQ" for row in loaded
     )
+    mcx_rows = [row for row in loaded if row.get("exch_seg") == "MCX"]
+    assert {row.get("instrumenttype") for row in mcx_rows} == {"FUTCOM", "OPTFUT"}
+    assert {row.get("token") for row in mcx_rows} == {
+        "MCX-FUT-GOLDPETAL", "MCX-OPT-COPPER"
+    }
 
 
 @pytest.mark.parametrize(
