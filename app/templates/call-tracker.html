@@ -235,6 +235,26 @@
       return true;
     });
 
+    // Counters follow the currently visible record filter.
+    $('#ct-total').text(rows.length);
+    $('#ct-fresh').text(rows.filter(c =>
+      c.fresh_entry_status === 'FRESH_ENTRY_ALLOWED'
+    ).length);
+    $('#ct-hold').text(rows.filter(c =>
+      c.fresh_entry_status === 'HOLD_EXISTING_DIRECTION'
+    ).length);
+    $('#ct-t1').text(rows.filter(c =>
+      ((c.evaluation || {}).targets_before_stop || []).includes('T1')
+    ).length);
+    $('#ct-stop').text(rows.filter(c =>
+      (c.evaluation || {}).first_barrier === 'STOP_LOSS'
+    ).length);
+    $('#ct-noquote').text(rows.filter(c =>
+      ['NO_MATCHING_SOURCE_QUOTES', 'ENTRY_SOURCE_UNKNOWN'].includes(
+        (c.evaluation || {}).status
+      )
+    ).length);
+
     const $body = $('#ct-rows').empty();
     if (!rows.length){
       $('<tr>').append(
@@ -342,13 +362,6 @@
     ).done(function(data){
       if (generation !== requestGeneration) return;
       allCalls = Array.isArray(data.calls) ? data.calls : [];
-      const s = data.summary || {};
-      $('#ct-total').text(s.records || 0);
-      $('#ct-fresh').text(s.fresh_entry_allowed || 0);
-      $('#ct-t1').text(s.t1_before_stop || 0);
-      $('#ct-stop').text(s.stop_loss_first || 0);
-      $('#ct-hold').text(s.holds || 0);
-      $('#ct-noquote').text(s.no_matching_quotes || 0);
       $('#ct-updated').text('Last refresh: ' + new Date().toLocaleTimeString('en-IN'));
       $('#ct-status').removeClass('error').text(
         'Loaded ' + (data.count || 0) + ' ledger records. ' +
