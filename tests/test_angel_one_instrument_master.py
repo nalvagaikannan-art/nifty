@@ -2,11 +2,12 @@
 
 These tests use synthetic instrument rows only; no broker or network calls.
 """
+import asyncio
 import json
 import pytest
 from datetime import date
 
-from app.services.angel_one import AngelOneSession
+from app.services.angel_one import AngelOneSession, AngelOneError
 
 
 def _master_rows():
@@ -154,3 +155,70 @@ def test_legacy_index_only_cache_is_rejected(tmp_path):
     assert AngelOneSession._load_persistent_instrument_cache(
         cache_file, date(2026, 11, 23)
     ) is None
+
+
+
+def test_incomplete_chunked_master_uses_complete_whole_file_fallback(
+    tmp_path, monkeypatch
+):
+    session = AngelOneSession()
+    monkeypatch.setattr(
+        AngelOneSession, "_INSTRUMENT_CACHE_FILE",
+        tmp_path / "instrument-cache.json",
+    )
+
+    partial = [
+        row for row in _master_rows()
+        if row.get("name") != "FINNIFTY"
+    ]
+    full = _master_rows()
+    calls = {"chunked": 0, "whole": 0}
+
+    async def chunked():
+        calls["chunked"] += 1
+        return partial
+
+    async def whole():
+        calls["whole"] += 1
+        return full
+
+    session._download_instrument_master_chunked = chunked
+    session._download_instrument_master_whole = whole
+
+    asyncio.run(session._ensure_instruments())
+
+    assert calls == {"chunked": 1, "whole": 1}
+    assert AngelOneSession._instrument_master_is_complete(
+        session._instruments
+    )
+    assert session._INSTRUMENT_CACHE_FILE.is_file()
+
+
+def test_incomplete_chunked_and_whole_master_are_rejected_without_caching(
+    tmp_path, monkeypatch
+):
+    session = AngelOneSession()
+    cache_file = tmp_path / "instrument-cache.json"
+    monkeypatch.setattr(
+        AngelOneSession, "_INSTRUMENT_CACHE_FILE", cache_file
+    )
+
+    partial = [
+        row for row in _master_rows()
+        if row.get("name") != "SENSEX"
+    ]
+
+    async def chunked():
+        return partial
+
+    async def whole():
+        return partial
+
+    session._download_instrument_master_chunked = chunked
+    session._download_instrument_master_whole = whole
+
+    with pytest.raises(AngelOneError, match="Instrument master incomplete"):
+        asyncio.run(session._ensure_instruments())
+
+    assert session._instruments is None
+    assert not cache_file.exists()

@@ -1578,33 +1578,37 @@ class AngelOneSession:
             # --------------------------------------------------------------
             # No valid same-day disk cache: download the raw master.
             # --------------------------------------------------------------
+            chunked_ok = True
             try:
                 loaded = await self._download_instrument_master_chunked()
             except Exception as e_chunked:
-                logger.warning(
-                    f"Instrument master chunked download failed, "
-                    f"falling back to whole-file download: {e_chunked}"
-                )
+                chunked_ok = False
+                logger.warning("Chunked instrument master failed; using whole-file fallback: %s", e_chunked)
                 try:
                     loaded = await self._download_instrument_master_whole()
                 except Exception as e_whole:
                     raise AngelOneError(
-                        f"Instrument master download failed "
-                        f"(chunked: {e_chunked}; whole: {e_whole})"
-                    )
+                        f"Instrument master download failed (chunked: {e_chunked}; whole: {e_whole})"
+                    ) from e_whole
 
             if not isinstance(loaded, list) or not loaded:
                 raise AngelOneError("Instrument master download returned no rows")
 
-            # Filter the raw 150k+ row master off the event loop.
-            loaded = await asyncio.to_thread(
-                self._filter_instrument_master_rows, loaded
-            )
+            loaded = await asyncio.to_thread(self._filter_instrument_master_rows, loaded)
 
-            if not loaded:
+            if chunked_ok and not self._instrument_master_is_complete(loaded):
+                logger.warning("Chunked instrument master incomplete; trying whole-file fallback")
+                try:
+                    raw = await self._download_instrument_master_whole()
+                    if not isinstance(raw, list) or not raw:
+                        raise AngelOneError("Whole-file instrument master returned no rows")
+                    loaded = await asyncio.to_thread(self._filter_instrument_master_rows, raw)
+                except Exception as exc:
+                    raise AngelOneError(f"Incomplete chunked master; fallback failed: {exc}") from exc
+
+            if not self._instrument_master_is_complete(loaded):
                 raise AngelOneError(
-                    "Instrument master download returned no supported "
-                    "index, NSE F&O stock, or MCX derivative rows after filtering"
+                    "Instrument master incomplete: four index families and a matching NSE F&O stock/cash pair required"
                 )
 
             self._instruments = loaded
@@ -1633,6 +1637,33 @@ class AngelOneSession:
                 len(loaded),
                 today,
             )
+
+    @staticmethod
+    def _instrument_master_is_complete(rows: List[Dict]) -> bool:
+        if not isinstance(rows, list) or not rows:
+            return False
+        required = {"NIFTY": "NFO", "BANKNIFTY": "NFO", "FINNIFTY": "NFO", "SENSEX": "BFO"}
+        indices = {
+            r.get("name") for r in rows
+            if isinstance(r, dict)
+            and r.get("name") in required
+            and r.get("exch_seg") == required[r.get("name")]
+            and r.get("instrumenttype") in ("OPTIDX", "FUTIDX")
+            and r.get("expiry") and r.get("token")
+        }
+        stocks = {
+            str(r.get("name") or "").strip().upper() for r in rows
+            if isinstance(r, dict) and r.get("exch_seg") == "NFO"
+            and r.get("instrumenttype") in ("OPTSTK", "FUTSTK")
+            and r.get("expiry") and r.get("token")
+        }
+        cash = {
+            str(r.get("name") or "").strip().upper() for r in rows
+            if isinstance(r, dict) and r.get("exch_seg") == "NSE"
+            and str(r.get("symbol") or "").upper().endswith("-EQ")
+            and r.get("token")
+        }
+        return indices == set(required) and bool(stocks & cash)
 
     @staticmethod
     def _load_persistent_instrument_cache(
@@ -1687,40 +1718,7 @@ class AngelOneSession:
             )
         ]
 
-        # Require every supported index family in the daily cache.
-        # This prevents a partial master download from being accepted.
-        required_index_exchanges = {
-            "NIFTY": "NFO",
-            "BANKNIFTY": "NFO",
-            "FINNIFTY": "NFO",
-            "SENSEX": "BFO",
-        }
-        present_index_names = {
-            row.get("name")
-            for row in valid_rows
-            if row.get("name") in required_index_exchanges
-            and row.get("exch_seg") == required_index_exchanges[row.get("name")]
-            and row.get("instrumenttype") in ("OPTIDX", "FUTIDX")
-            and row.get("expiry")
-        }
-        stock_names = {
-            str(row.get("name") or "").strip().upper()
-            for row in valid_rows
-            if row.get("exch_seg") == "NFO"
-            and row.get("instrumenttype") in ("OPTSTK", "FUTSTK")
-            and row.get("expiry")
-        }
-        cash_names = {
-            str(row.get("name") or "").strip().upper()
-            for row in valid_rows
-            if row.get("exch_seg") == "NSE"
-            and str(row.get("symbol") or "").upper().endswith("-EQ")
-        }
-
-        if (
-            present_index_names != set(required_index_exchanges)
-            or not stock_names.intersection(cash_names)
-        ):
+        if not AngelOneSession._instrument_master_is_complete(valid_rows):
             return None
         return valid_rows or None
 
