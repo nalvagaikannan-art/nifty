@@ -198,3 +198,62 @@ async def test_auth_rejects_invalid_credentials(monkeypatch, authorization):
         lambda request: _auth_response(200),
     )
     assert response.status_code == 401
+
+
+def test_basic_auth_header_requires_both_credentials():
+    assert health.basic_auth_header() is None
+    assert health.basic_auth_header("qa-user", "qa-secret").startswith("Basic ")
+    with pytest.raises(ValueError):
+        health.basic_auth_header("qa-user", None)
+    with pytest.raises(ValueError):
+        health.basic_auth_header(None, "qa-secret")
+
+
+def test_probe_symbol_sends_basic_auth_header():
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            import json
+            return json.dumps(payload()).encode("utf-8")
+
+    captured = {}
+
+    def opener(request, timeout):
+        captured["authorization"] = request.get_header("Authorization")
+        return FakeResponse()
+
+    header = health.basic_auth_header("qa-user", "qa-secret")
+    result = health.probe_symbol(
+        "http://fixture.invalid",
+        "NIFTY",
+        opener=opener,
+        now_epoch=100.0,
+        authorization=header,
+    )
+
+    assert captured["authorization"] == header
+    assert result["http_status"] == 200
+    assert result["api_status"] == "PASS"
+
+
+def test_probe_symbol_omits_auth_header_when_not_configured():
+    captured = {}
+
+    def opener(request, timeout):
+        captured["authorization"] = request.get_header("Authorization")
+        raise TimeoutError()
+
+    health.probe_symbol(
+        "http://fixture.invalid",
+        "NIFTY",
+        opener=opener,
+    )
+
+    assert captured["authorization"] is None
