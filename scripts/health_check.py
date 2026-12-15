@@ -7,6 +7,7 @@ No broker credentials or third-party Python packages are required.
 """
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -154,7 +155,22 @@ def evaluate_payload(symbol, payload, now_epoch=None):
     }
 
 
-def probe_symbol(base_url, symbol, timeout=5.0, opener=None, now_epoch=None):
+def basic_auth_header(username=None, password=None):
+    """Build an HTTP Basic header without exposing credentials."""
+    if bool(username) != bool(password):
+        raise ValueError(
+            "NIFTY_HEALTH_USERNAME and NIFTY_HEALTH_PASSWORD must be set together"
+        )
+    if not username:
+        return None
+    token = base64.b64encode(
+        f"{username}:{password}".encode("utf-8")
+    ).decode("ascii")
+    return f"Basic {token}"
+
+
+def probe_symbol(base_url, symbol, timeout=5.0, opener=None,
+                 now_epoch=None, authorization=None):
     """Perform one isolated HTTP request for one symbol."""
     opener = opener or urlopen
     url = (
@@ -162,14 +178,14 @@ def probe_symbol(base_url, symbol, timeout=5.0, opener=None, now_epoch=None):
         + "/api/market/spot/"
         + quote(symbol.upper(), safe="")
     )
-    request = Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "NiftySpotHealthCheck/1.0",
-        },
-        method="GET",
-    )
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "NiftySpotHealthCheck/1.0",
+    }
+    if authorization:
+        headers["Authorization"] = authorization
+
+    request = Request(url, headers=headers, method="GET")
 
     try:
         with opener(request, timeout=timeout) as response:
@@ -201,7 +217,7 @@ def probe_symbol(base_url, symbol, timeout=5.0, opener=None, now_epoch=None):
 
 
 def run_checks(base_url, symbols=SYMBOLS, timeout=5.0,
-               opener=None, now_epoch=None):
+               opener=None, now_epoch=None, authorization=None):
     """Run each symbol independently; one failure cannot hide other results."""
     results = []
 
@@ -213,6 +229,7 @@ def run_checks(base_url, symbols=SYMBOLS, timeout=5.0,
                 timeout=timeout,
                 opener=opener,
                 now_epoch=now_epoch,
+                authorization=authorization,
             )
         except Exception as exc:
             result = _failed(
@@ -265,6 +282,14 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
 
+    try:
+        authorization = basic_auth_header(
+            os.environ.get("NIFTY_HEALTH_USERNAME"),
+            os.environ.get("NIFTY_HEALTH_PASSWORD"),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
 
@@ -272,6 +297,7 @@ def main(argv=None):
         args.base_url,
         symbols=args.symbols,
         timeout=args.timeout,
+        authorization=authorization,
     )
 
     if args.json:
