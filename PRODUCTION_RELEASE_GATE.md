@@ -151,3 +151,29 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Do not overwrite, restart, or deploy over this runtime until its code identity and rollback target are explicitly established.
 
 **Release status remains NOT APPROVED FOR DEPLOYMENT.** Candidate commit and CI work is authorized. Merge, deployment, service restart, production schema initialization, and production writes remain unauthorized unless separately approved by the user.
+
+## Final evidence reconciliation — 2026-12-16
+
+Candidate commit: `91c13f140acfb36cbcd2d9b5ff6c1562eeb8eb43`
+
+### Verified evidence
+- Exact candidate SHA GitHub Actions run `49789985177`: SUCCESS.
+- Python test suite: 909 passed, 1 warning.
+- Paper-only fail-closed protections: code paths and broker-call blocking tests verified.
+- Four-index instrument metadata: NIFTY, BANKNIFTY, FINNIFTY and SENSEX validated.
+- SENSEX expiry-specific lot-size handling included in candidate.
+- Authenticated dashboard, Tamil UI and Call Tracker browser QA: previously completed; do not repeat.
+- SQLite backup integrity: Dec 11 backup quick-check and foreign-key validation passed.
+- Runtime KILL_SWITCH path resolved to `/home/ubuntu/nifty-release-11420a2/data/KILL_SWITCH`; previously verified ON.
+- Rollback source anchor identified: `b5628c726a21496aa6f4bda750f0073d8e87d332`.
+
+### Remaining release limitation
+- Full production rollback rehearsal has not been established. The identified source anchor is not, by itself, a complete rollback package or proof of database compatibility.
+- MCX options remain catalogue/read-only scope; BSE individual-stock F&O is not validated.
+
+### Release decision
+- Candidate CI and the recorded QA evidence are PASS.
+- Full production rollback readiness remains PENDING.
+- Production release status remains NOT APPROVED FOR DEPLOYMENT.
+- No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized by this checklist update.
+- Paper-only mode and KILL_SWITCH protection must remain in force.
