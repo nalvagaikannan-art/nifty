@@ -281,6 +281,89 @@ def test_positions_rate_limit_sets_shared_cooldown(delivery, monkeypatch):
 
     asyncio.run(scenario())
 
+@pytest.mark.parametrize("delivery", ["exception", "status_false_response"])
+def test_positions_recovers_invalid_token_once(delivery, monkeypatch):
+    async def scenario():
+        session = AngelOneSession()
+        calls = []
+        recovery_calls = []
+        failed_obj = SimpleNamespace()
+
+        def fake_position():
+            calls.append(True)
+            if len(calls) == 1:
+                if delivery == "exception":
+                    raise RuntimeError("AG8001: Invalid Token")
+                return {
+                    "status": False,
+                    "errorcode": "AG8001",
+                    "message": "Invalid Token",
+                }
+            return {
+                "status": True,
+                "data": [{
+                    "tradingsymbol": "NIFTY-FUT",
+                    "symboltoken": "123",
+                    "exchange": "NFO",
+                    "netqty": "65",
+                    "avgnetprice": "25000",
+                    "ltp": "25100",
+                }],
+            }
+
+        async def recovered(*, failed_obj=None):
+            recovery_calls.append(failed_obj)
+            return True
+
+        session._obj = failed_obj
+        session._obj.position = fake_position
+        _stub_session_setup(session, monkeypatch)
+        monkeypatch.setattr(session, "_recover_invalid_token", recovered)
+
+        positions = await session.get_positions()
+
+        assert len(calls) == 2
+        assert recovery_calls == [failed_obj]
+        assert len(positions) == 1
+        assert positions[0]["tradingsymbol"] == "NIFTY-FUT"
+        assert positions[0]["netqty"] == 65
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("delivery", ["exception", "status_false_response"])
+def test_positions_invalid_token_retry_is_not_repeated(delivery, monkeypatch):
+    async def scenario():
+        session = AngelOneSession()
+        calls = []
+        failed_obj = SimpleNamespace()
+
+        def fake_position():
+            calls.append(True)
+            if delivery == "exception":
+                raise RuntimeError("AG8001: Invalid Token")
+            return {
+                "status": False,
+                "errorcode": "AG8001",
+                "message": "Invalid Token",
+            }
+
+        async def recovered(*, failed_obj=None):
+            return True
+
+        session._obj = failed_obj
+        session._obj.position = fake_position
+        _stub_session_setup(session, monkeypatch)
+        monkeypatch.setattr(session, "_recover_invalid_token", recovered)
+
+        with pytest.raises(AngelOneError, match="Invalid Token"):
+            await session.get_positions()
+
+        assert len(calls) == 2
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("initial_delivery", ["string_response", "status_false_response"])
 def test_get_ltp_retry_rate_limit_sets_cooldown(initial_delivery, monkeypatch):
     async def scenario():
