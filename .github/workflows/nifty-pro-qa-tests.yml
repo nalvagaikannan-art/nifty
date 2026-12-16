@@ -4,6 +4,7 @@ name: NIFTY-PRO QA Tests
 on:
   push:
     branches:
+      - fix/pr1-main-sync-conflicts-20261216
       - nifty-pro-qa
       - nifty-pro-outcome-grouping
       - unified-app-worktree

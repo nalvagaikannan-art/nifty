@@ -11,25 +11,44 @@
 # from this Blueprint (no manual dashboard step needed), and
 # requirements.txt now installs asyncpg unconditionally so the connection
 # actually works the first time (review #17's exact complaint).
+#
+# IMPORTANT: Free plans below are QA/preview only, NOT production suitable:
+# Free web services spin down after 15 minutes idle and have ephemeral local
+# filesystems; Free Postgres is limited to 1 GB, expires after 30 days, and
+# has no backups. Keep these plans unchanged until explicit cost approval;
+# complete persistent QA/production validation on an approved suitable plan.
+# Source: https://render.com/docs/free
 databases:
-  - name: ai-nifty-db
-    plan: free      # Render's free Postgres — fine for this app's volume;
-                     # upgrade if signal frequency/retention grows a lot.
+  - name: nifty-pro-db
+    plan: free      # QA/preview only: 1 GB, 30-day expiry, no backups.
+                     # Not suitable for durable paper-history/production use.
     region: singapore
 
 services:
   - type: web
-    name: ai-nifty-analyzer
+    name: nifty-pro-analyzer
     runtime: python
-    plan: free
+    plan: free      # QA/preview only: spins down after 15m idle; ephemeral FS.
     region: singapore
-    branch: main
+    branch: nifty-pro-qa
     buildCommand: "pip install -r requirements.txt"
     startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
-    healthCheckPath: /
+    healthCheckPath: /healthz
     envVars:
       - key: ENV
         value: production
+      # Set both values manually in the Render dashboard before first deploy.
+      - key: APP_AUTH_USERNAME
+        sync: false
+      - key: APP_AUTH_PASSWORD
+        sync: false
+      # NIFTY-PRO is paper-only; the executor also enforces this in code.
+      - key: TRADING_MODE
+        value: paper
+      - key: LIVE_TRADING_ENABLED
+        value: "false"
+      - key: ALLOW_CRED_WRITE
+        value: "0"
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_API_KEY
@@ -38,11 +57,20 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
+      # Angel One market-data login — secrets are entered only in Render dashboard.
+      - key: ANGEL_API_KEY
+        sync: false
+      - key: ANGEL_CLIENT_ID
+        sync: false
+      - key: ANGEL_PASSWORD
+        sync: false
+      - key: ANGEL_TOTP_SECRET
+        sync: false
       - key: SQLITE_DB_PATH
-        value: ./data/analyzer.db   # only used as a fallback if DATABASE_URL below is ever removed
+        value: ./data/analyzer_pro.db   # only used as a fallback if DATABASE_URL below is ever removed
       - key: DATABASE_URL
         fromDatabase:
-          name: ai-nifty-db
+          name: nifty-pro-db
           property: connectionString
       - key: CACHE_TTL
         value: "60"
@@ -70,7 +98,7 @@ services:
       - key: HISTORY_COLLECTOR_INTERVAL_MINUTES
         value: "5"
       - key: HISTORY_COLLECTOR_SYMBOLS
-        value: "NIFTY,BANKNIFTY,FINNIFTY"
+        value: "NIFTY,BANKNIFTY,FINNIFTY,SENSEX"
     # NOTE: Render's free web service disk is EPHEMERAL — anything written to
     # ./data or ./logs is wiped on every redeploy/restart. Uncomment the disk
     # block below (requires a paid plan) if you need the SQLite DB to persist,

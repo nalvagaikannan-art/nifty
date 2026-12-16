@@ -1,0 +1,36 @@
+name: Market Stock Chain Stale UI QA
+
+on:
+  push:
+    branches:
+      - qa/market-spot-expiry-stale-guard-20261202
+
+permissions:
+  contents: read
+
+jobs:
+  focused-ui-tests:
+    name: Focused market stock-chain UI regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out QA candidate
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run market stock-chain UI regression tests
+        env:
+          TRADING_MODE: paper
+          LIVE_TRADING_ENABLED: "false"
+          ALLOW_CRED_WRITE: "0"
+          APP_AUTH_USERNAME: qa-user
+          APP_AUTH_PASSWORD: qa-only-test-password
+        run: |
+          python -m pytest -q tests/test_market_stock_option_chain_ui.py

@@ -9,6 +9,7 @@
                 <option value="NIFTY">NIFTY</option>
                 <option value="BANKNIFTY">BANKNIFTY</option>
                 <option value="FINNIFTY">FINNIFTY</option>
+                <option value="SENSEX">SENSEX</option>
             </select>
             <select id="expiry-select" style="display:none;">
                 <option value="">Nearest Expiry</option>
@@ -67,8 +68,23 @@
 <script>
     let currentSymbol = 'NIFTY';
     let currentExpiry = '';
+    let optionChainRequestId = 0;
+    let activeOptionChainRequest = null;
+
+    function loadFnoStockOptions(selector) {
+        $.getJSON('/api/market/symbols').done(function(universe) {
+            const stocks = (universe && universe.stocks_available && Array.isArray(universe.stocks))
+                ? universe.stocks : [];
+            const select = $(selector);
+            let group = select.find('optgroup[data-fno-stocks="1"]');
+            if (!group.length) group = $('<optgroup label="NSE F&O Stocks" data-fno-stocks="1"></optgroup>').appendTo(select);
+            group.empty();
+            stocks.forEach(function(sym) { $('<option>').val(sym).text(sym).appendTo(group); });
+        });
+    }
 
     $(document).ready(function() {
+        loadFnoStockOptions('#symbol-select');
         loadOptionChain(currentSymbol, '');
         $('#symbol-select').on('change', function() {
             currentSymbol = $(this).val();
@@ -82,32 +98,54 @@
         });
     });
 
-    function loadOptionChain(symbol, expiry) {
-        $('#chain-status').removeClass('error').text('Loading option chain for ' + symbol + '...').show();
+    function clearOptionChainDisplay() {
+        $('#underlying-price, #expiry-date, #pcr-value, #maxpain-value, #ce-max-oi, #pe-max-oi').text('--');
+        $('#option-chain-body').empty();
         $('#option-chain-table').hide();
+        $('#expiry-select').hide().find('option:not(:first)').remove();
+    }
 
-        const url = '/api/options/chain/' + symbol + (expiry ? '?expiry=' + expiry : '');
-        $.get(url)
-            .done(function(chain) { renderChain(chain); })
-            .fail(function(xhr) {
+    function loadOptionChain(symbol, expiry) {
+        const requestId = ++optionChainRequestId;
+        if (activeOptionChainRequest && activeOptionChainRequest.readyState !== 4) {
+            activeOptionChainRequest.abort();
+        }
+        clearOptionChainDisplay();
+        $('#chain-status').removeClass('error').text('Loading option chain for ' + symbol + '...').show();
+
+        const url = '/api/options/chain/' + encodeURIComponent(symbol) + (expiry ? '?expiry=' + encodeURIComponent(expiry) : '');
+        activeOptionChainRequest = $.ajax({ url: url, method: 'GET', dataType: 'json' })
+            .done(function(chain) {
+                if (requestId !== optionChainRequestId || symbol !== currentSymbol) return;
+                if (!chain || String(chain.symbol || '').toUpperCase() !== String(symbol).toUpperCase()) {
+                    clearOptionChainDisplay();
+                    $('#chain-status').addClass('error').text('⚠️ DATA UNAVAILABLE: response symbol does not match selected symbol.');
+                    return;
+                }
+                renderChain(chain, symbol, requestId);
+            })
+            .fail(function(xhr, status) {
+                if (status === 'abort' || requestId !== optionChainRequestId || symbol !== currentSymbol) return;
                 let detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Data unavailable.';
-                $('#chain-status').addClass('error').text('⚠️ Option chain could not be loaded: ' + detail);
+                clearOptionChainDisplay();
+                $('#chain-status').addClass('error').text('⚠️ Option chain could not be loaded: ' + detail).show();
             });
     }
 
-    function renderChain(chain) {
-        $('#underlying-price').text(chain.underlying_price ? chain.underlying_price.toFixed(2) : '--');
+    function renderChain(chain, expectedSymbol, requestId) {
+        if (requestId !== optionChainRequestId ||
+            String(chain.symbol || '').toUpperCase() !== String(expectedSymbol || '').toUpperCase() ||
+            String(currentSymbol || '').toUpperCase() !== String(expectedSymbol || '').toUpperCase()) return;
+        $('#underlying-price').text(formatChainNumber(chain.underlying_price, 2));
         $('#expiry-date').text(chain.expiry || '--');
-        $('#pcr-value').text(chain.pcr ? chain.pcr.toFixed(3) : '--');
-        $('#maxpain-value').text(chain.max_pain ? chain.max_pain.toFixed(0) : '--');
+        $('#pcr-value').text(formatChainNumber(chain.pcr, 3));
+        $('#maxpain-value').text(formatChainNumber(chain.max_pain, 0));
 
-        // OI summary cards
         const oi = chain.oi_summary || {};
-        $('#ce-max-oi').text(oi.ce_max_oi_strike ? oi.ce_max_oi_strike.toFixed(0) : '--');
-        $('#pe-max-oi').text(oi.pe_max_oi_strike ? oi.pe_max_oi_strike.toFixed(0) : '--');
+        $('#ce-max-oi').text(formatChainNumber(oi.ce_max_oi_strike, 0));
+        $('#pe-max-oi').text(formatChainNumber(oi.pe_max_oi_strike, 0));
 
-        // Expiry selector populate
-        const expiries = chain.all_expiries || [];
+        const expiries = Array.isArray(chain.all_expiries) ? chain.all_expiries : [];
         if (expiries.length > 1) {
             const sel = $('#expiry-select').show();
             sel.find('option:not(:first)').remove();
@@ -118,57 +156,81 @@
             });
         }
 
-        const rows = (chain.data || []).slice().sort((a, b) => a.strikePrice - b.strikePrice);
+        const rows = (Array.isArray(chain.data) ? chain.data : [])
+            .slice().sort((a, b) => Number(a.strikePrice) - Number(b.strikePrice));
         if (!rows.length) {
             $('#chain-status').addClass('error').text('⚠️ No option chain rows returned for this expiry.');
             return;
         }
 
-        // ATM strike — closest to underlying
-        const underlying = chain.underlying_price || 0;
-        let atmStrike = rows[0].strikePrice;
+        const underlyingValue = chain.underlying_price;
+        const underlying = Number(underlyingValue);
+        // A missing/empty/non-positive spot cannot establish an ATM strike.
+        const hasUsableUnderlying = underlyingValue !== null &&
+            underlyingValue !== undefined && underlyingValue !== '' &&
+            Number.isFinite(underlying) && underlying > 0;
+        let atmStrike = null;
         let minDiff = Infinity;
-        rows.forEach(r => {
-            const diff = Math.abs(r.strikePrice - underlying);
-            if (diff < minDiff) { minDiff = diff; atmStrike = r.strikePrice; }
-        });
+        if (hasUsableUnderlying) {
+            atmStrike = rows[0].strikePrice;
+            rows.forEach(r => {
+                const diff = Math.abs(Number(r.strikePrice) - underlying);
+                if (diff < minDiff) { minDiff = diff; atmStrike = r.strikePrice; }
+            });
+        }
 
-        const ceMaxStrike = oi.ce_max_oi_strike || 0;
-        const peMaxStrike = oi.pe_max_oi_strike || 0;
-
+        const ceMaxStrikeValue = oi.ce_max_oi_strike;
+        const peMaxStrikeValue = oi.pe_max_oi_strike;
+        const ceMaxStrike = Number(ceMaxStrikeValue);
+        const peMaxStrike = Number(peMaxStrikeValue);
+        const hasCeMaxStrike = ceMaxStrikeValue !== null &&
+            ceMaxStrikeValue !== undefined && ceMaxStrikeValue !== '' &&
+            Number.isFinite(ceMaxStrike) && ceMaxStrike > 0;
+        const hasPeMaxStrike = peMaxStrikeValue !== null &&
+            peMaxStrikeValue !== undefined && peMaxStrikeValue !== '' &&
+            Number.isFinite(peMaxStrike) && peMaxStrike > 0;
         const body = $('#option-chain-body').empty();
         rows.forEach(row => {
             const ce = row.CE || {};
             const pe = row.PE || {};
-            const isAtm   = row.strikePrice === atmStrike;
-            const isCeMax = row.strikePrice === ceMaxStrike;
-            const isPeMax = row.strikePrice === peMaxStrike;
-            const tr = $(`<tr class="${isAtm ? 'atm-row' : ''}"></tr>`);
+            const isAtm = hasUsableUnderlying && Number(row.strikePrice) === Number(atmStrike);
+            const isCeMax = hasCeMaxStrike && Number(row.strikePrice) === ceMaxStrike;
+            const isPeMax = hasPeMaxStrike && Number(row.strikePrice) === peMaxStrike;
+            const tr = $('<tr>').toggleClass('atm-row', isAtm);
             tr.append(
-                `<td style="${isCeMax ? 'color:#00c853;font-weight:bold;' : ''}">${fmt(ce.openInterest)}</td>
-                 <td>${fmt(ce.totalTradedVolume)}</td>
-                 <td>${fmt(ce.impliedVolatility, 1)}</td>
-                 <td style="color:#00c853;">${fmt(ce.lastPrice, 2)}</td>
-                 <td class="strike-col">${row.strikePrice.toFixed(0)}</td>
-                 <td style="color:#ff6b6b;">${fmt(pe.lastPrice, 2)}</td>
-                 <td>${fmt(pe.impliedVolatility, 1)}</td>
-                 <td>${fmt(pe.totalTradedVolume)}</td>
-                 <td style="${isPeMax ? 'color:#ff1744;font-weight:bold;' : ''}">${fmt(pe.openInterest)}</td>`
+                $('<td>').text(fmt(ce.openInterest)),
+                $('<td>').text(fmt(ce.totalTradedVolume)),
+                $('<td>').text(fmt(ce.impliedVolatility, 1)),
+                $('<td>').text(fmt(ce.lastPrice, 2)),
+                $('<td>').addClass('strike-col').text(fmt(row.strikePrice, 0)),
+                $('<td>').text(fmt(pe.lastPrice, 2)),
+                $('<td>').text(fmt(pe.impliedVolatility, 1)),
+                $('<td>').text(fmt(pe.totalTradedVolume)),
+                $('<td>').text(fmt(pe.openInterest))
             );
+            if (isCeMax) tr.children().eq(0).css({color:'#00c853',fontWeight:'bold'});
+            if (isPeMax) tr.children().eq(8).css({color:'#ff1744',fontWeight:'bold'});
             body.append(tr);
         });
 
         $('#chain-status').hide();
         $('#option-chain-table').show();
-
-        // Auto-scroll to ATM row
         const atmRow = $('#option-chain-body tr.atm-row')[0];
-        if (atmRow) atmRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (atmRow && atmRow.scrollIntoView) atmRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function formatChainNumber(value, decimals) {
+        if (value === null || value === undefined || value === '') return '--';
+        const number = Number(value);
+        if (!Number.isFinite(number)) return '--';
+        return number.toLocaleString('en-IN', {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals
+        });
     }
 
     function fmt(val, decimals) {
-        if (val === undefined || val === null || val === 0) return '--';
-        return decimals !== undefined ? Number(val).toFixed(decimals) : Number(val).toLocaleString('en-IN');
+        return formatChainNumber(val, decimals === undefined ? 0 : decimals);
     }
 </script>
 {% endblock %}
