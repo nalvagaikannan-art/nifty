@@ -10,12 +10,11 @@ CURRENT_CONTRACT_LOT_SIZES = {
     "NIFTY": 65,
     "BANKNIFTY": 30,
     "FINNIFTY": 60,
-    "SENSEX": 20,
 }
 
 
 def resolve_lot_size(symbol: str, chain=None) -> int:
-    """Return exact chain lot_size when available, else current fallback."""
+    """Return exact provider chain lot_size when available, else safe fallback."""
     if isinstance(chain, dict):
         try:
             lot_size = int(float(chain.get("lot_size") or 0))

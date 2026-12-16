@@ -69,3 +69,15 @@ def test_signal_ids_stable_and_unique():
 def test_proxy_range_bound_without_adx():
     res = generate_sell_signals(build_ctx(iv_rank=85, adx=None))
     assert "IRON_CONDOR" in types(res)          # synthetic chain: max pain ~ spot, PCR ~ 1
+
+
+def test_sensex_without_chain_lot_size_fails_closed():
+    ctx = build_ctx(iv_rank=85, adx=15)
+    ctx["symbol"] = "SENSEX"
+    ctx["chain"] = {"symbol": "SENSEX", "expiry": "2026-12-31"}
+
+    res = generate_sell_signals(ctx)
+
+    assert res["lot_size"] == 0
+    assert res["signals"] == []
+    assert any("lot size" in reason.lower() for reason in res["wait_reasons"])
