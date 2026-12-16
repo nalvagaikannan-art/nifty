@@ -179,3 +179,26 @@ CI PASS (909 tests) applies to the application candidate commit above.
 - Production release status remains NOT APPROVED FOR DEPLOYMENT.
 - No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized by this checklist update.
 - Paper-only mode and KILL_SWITCH protection must remain in force.
+
+## Rollback Startup and Task-Leak Rehearsal — 2026-12-16
+
+Scope: isolated rehearsal only. No production database, service, or configuration was modified.
+
+Evidence:
+- Disposable rehearsal database pre-start integrity: PASS.
+- Isolated network namespace: PASS.
+- Application lifespan startup: PASS.
+- Application lifespan shutdown: PASS.
+- Pending asyncio tasks after shutdown: 0.
+- Task leak test: PASS.
+- Post-start SQLite integrity: `quick_check=ok`.
+- Foreign-key violations: 0.
+- Database tables retained: 18.
+
+Network isolation prevented external DNS resolution for `api.ipify.org`; this was expected and no external connectivity was required for the rehearsal.
+
+Limitation:
+- This validates isolated startup, shutdown, and pending-task state.
+- It does not constitute a complete end-to-end production rollback rehearsal.
+
+Production release remains NOT APPROVED. No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized.
