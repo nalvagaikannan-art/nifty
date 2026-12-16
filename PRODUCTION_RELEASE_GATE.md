@@ -155,7 +155,7 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 ## Final evidence reconciliation — 2026-12-16
 
 Application candidate commit: `91c13f140acfb36cbcd2d9b5ff6c1562eeb8eb43`
-Release-gate documentation commit: `36053022d7aeeed9837981001d2393b30b630a0e`
+Release-gate documentation history: evidence reconciliation `36053022d7aeeed9837981001d2393b30b630a0e`; rollback startup/task-leak evidence `535870c5b5fe7d7c08680b8c3e6b568ed82317a9`.
 CI PASS (909 tests) applies to the application candidate commit above.
 
 ### Verified evidence
