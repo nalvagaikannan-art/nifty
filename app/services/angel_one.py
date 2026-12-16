@@ -3357,13 +3357,66 @@ class AngelOneSession:
         await self._throttle(priority=ANGEL_PRIORITY_HIGH, call_name="positions")
         _t_throttle = time.perf_counter()
 
+        # Keep the exact SDK object that issued the request so concurrent
+        # recovery can distinguish this stale session from a newer one.
+        failed_obj = self._obj
         try:
             # FIX (event-loop block): offload blocking SDK call.
             resp = await self._run_sdk_call("position")
         except Exception as e:
-            if self._is_rate_limit_error(e):
-                self._record_rate_limit("positions")
-            raise AngelOneError(f"Positions fetch failed: {e}")
+            if self._is_invalid_token(e):
+                logger.warning(
+                    "Angel One Invalid Token exception on positions; "
+                    "attempting session recovery"
+                )
+                if not await self._recover_invalid_token(
+                    failed_obj=failed_obj
+                ):
+                    raise AngelOneError(
+                        "Positions fetch failed: Invalid Token and "
+                        "session recovery failed"
+                    )
+                await self._throttle(
+                    priority=ANGEL_PRIORITY_HIGH,
+                    call_name="positions_retry",
+                )
+                try:
+                    resp = await self._run_sdk_call("position")
+                except Exception as retry_error:
+                    if self._is_rate_limit_error(retry_error):
+                        self._record_rate_limit("positions")
+                    raise AngelOneError(
+                        "Positions fetch failed after session recovery: "
+                        f"{retry_error}"
+                    )
+            else:
+                if self._is_rate_limit_error(e):
+                    self._record_rate_limit("positions")
+                raise AngelOneError(f"Positions fetch failed: {e}")
+
+        # SmartAPI may return AG8001 in a normal JSON response.
+        if resp and resp.get("status") is False and self._is_invalid_token(resp):
+            logger.warning(
+                "Angel One Invalid Token response on positions; "
+                "attempting session recovery"
+            )
+            if not await self._recover_invalid_token(failed_obj=failed_obj):
+                raise AngelOneError(
+                    "Positions error: Invalid Token and session recovery failed"
+                )
+            await self._throttle(
+                priority=ANGEL_PRIORITY_HIGH,
+                call_name="positions_retry",
+            )
+            try:
+                resp = await self._run_sdk_call("position")
+            except Exception as retry_error:
+                if self._is_rate_limit_error(retry_error):
+                    self._record_rate_limit("positions")
+                raise AngelOneError(
+                    "Positions fetch failed after session recovery: "
+                    f"{retry_error}"
+                )
 
         _t_position = time.perf_counter()
 
