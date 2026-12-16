@@ -151,3 +151,70 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Do not overwrite, restart, or deploy over this runtime until its code identity and rollback target are explicitly established.
 
 **Release status remains NOT APPROVED FOR DEPLOYMENT.** Candidate commit and CI work is authorized. Merge, deployment, service restart, production schema initialization, and production writes remain unauthorized unless separately approved by the user.
+
+## Current validation reconciliation (2026-12-16)
+
+This section supersedes earlier outstanding-gate summaries where newer
+evidence is explicitly recorded below. Historical audit sections are retained.
+
+### Verified evidence
+
+- QA checkout: merge commit
+  `f309bb89123d2c83bde2dd2ea7d1f435b33e64a6` (PR #40).
+  Working tree was clean when checked.
+- Targeted auth, instrument-master and health-check tests:
+  **40 passed**.
+- Targeted MCX, four-index route and contract-scope tests:
+  **37 passed**. Scope remains limited to MCX futures analysis and paper
+  opportunity logging; MCX OPTFUT is a read-only quote probe, not full
+  options analysis. BSE individual-stock F&O remains unsupported/not validated.
+- Authenticated OCI browser smoke: Dashboard and Call Tracker desktop/mobile
+  checks passed; Tamil content rendered, no observed JavaScript errors,
+  and no mobile horizontal overflow.
+- Production authenticated `/api/pro/status` readback on 2026-12-16:
+  `mode=paper`, `configured_mode=paper`, `live_enabled=false`,
+  `kill_switch=true`, `pin_configured=false`,
+  `max_lots_per_order=1`, `max_orders_per_day=10`.
+- Running service was observed active with PID 2572694 and working directory
+  `/home/ubuntu/nifty-release-11420a2`.
+- Both runtime and original-repository KILL_SWITCH files were present.
+  The runtime default `./data/KILL_SWITCH` resolves under the service
+  working directory.
+- OCI full boot-volume backup
+  `nifty-prod-boot-20261211-pre-release` exists, created 2026-12-11
+  17:18:56 UTC, with Prevent deletion enabled.
+- SQLite backup
+  `/home/ubuntu/nifty/data/analyzer.db.pre_release_20261211.sqlite.bak`
+  exists (3.7 GB). SHA-256:
+  `3dc0015e5e71a51f588768c1887dae28831348cc2fc4e49307bc89adfbece247`.
+  Read-only validation returned `PRAGMA quick_check = ok` and
+  `PRAGMA foreign_key_check = []`.
+
+### Remaining mandatory blockers
+
+1. **Fresh maintenance-window data backup:** the Dec 11 SQLite backup is
+   integrity-verified, but it is not a fresh backup of the Dec 16 production
+   database. At an approved maintenance window, quiesce writers, take a
+   consistent current backup, record its SHA-256, and validate it. Preserve
+   the original database.
+2. **Runtime source reconciliation:** production runtime is not represented
+   by an immutable Git commit and remains mixed-source relative to QA.
+   Reconcile every differing runtime file and establish a verified rollback
+   target before any replacement.
+3. **Rollback rehearsal:** OCI boot-volume backup and SQLite backup identity
+   are verified, but an actual rollback rehearsal and tested recovery
+   procedure remain pending.
+4. **Release candidate CI evidence:** record the exact-SHA CI result for
+   `f309bb89123d2c83bde2dd2ea7d1f435b33e64a6` in this gate before a
+   deployment decision.
+5. **Maintenance-window approval:** no production write, schema
+   initialization, service restart, deployment, or live-trading enablement
+   is authorized by these validation results.
+
+### Release decision
+
+**Status: NOT APPROVED FOR DEPLOYMENT.**
+
+The checks above are evidence only. Paper-only operation and KILL_SWITCH ON
+must remain enforced. Any deployment or production change requires separate
+explicit user approval.
