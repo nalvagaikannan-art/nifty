@@ -230,3 +230,30 @@ Limitation:
 - This proves the backup can be restored byte-for-byte and passes SQLite integrity checks.
 - It does not by itself prove a complete application rollback, service recovery, or candidate-to-production database compatibility.
 - Full production rollback readiness therefore remains PENDING. This evidence does not authorize merge, deployment, service restart, production writes, or live trading.
+
+## Candidate Application Lifecycle Rehearsal — 2026-12-18
+
+Scope: isolated candidate QA clone and candidate schema rehearsal database.
+No production service, database, broker session, or external network was touched.
+
+Evidence:
+- Candidate SHA: 1781c0408dbf7f18498cb947262fc2e4dc2744ab.
+- Application lifespan startup: PASS.
+- Seven background collector tasks created and running: 7/7.
+- Angel One warmup task: not started (credentials disabled in isolated test).
+- Application lifespan shutdown: PASS.
+- Background collector tasks cancelled and completed: 7/7.
+- Pending asyncio task leaks after shutdown: 0.
+- DataFetcher, global-market, economic-calendar cleanup and Angel feed stop were mocked to prevent external effects.
+
+Result:
+- **Isolated candidate lifecycle startup/shutdown: PASS.**
+- **Background task cancellation: PASS.**
+- **Pending task leak check: PASS.**
+
+Limitation:
+- Collector implementations and external service cleanup were mocked.
+- This does not prove real-provider connectivity, full production service recovery,
+  or a complete end-to-end rollback.
+- Full production rollback readiness remains PENDING.
+- Production release remains NOT APPROVED FOR DEPLOYMENT.
