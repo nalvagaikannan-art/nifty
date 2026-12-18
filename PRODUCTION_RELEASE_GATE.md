@@ -327,3 +327,15 @@ Decision:
 - No merge, deployment, restart, Production schema initialization,
   Production database write, or live-trading enablement is authorized.
 - Paper-only mode and KILL_SWITCH protection must remain in force.
+
+
+## Validated Release Scope Decision — 2026-12-18
+
+The release scope is intentionally limited as follows:
+
+- **Validated index scope:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX only, subject to the outstanding real-provider validation gate for all four indices. Instrument-master metadata and code mapping do not substitute for live quote/candle validation.
+- **BSE individual-stock F&O:** explicitly excluded from this release's validated scope. Do not advertise or present BSE individual-stock F&O analysis as supported or validated.
+- **MCX:** analysis-only scope. MCX futures analysis/opportunity logging may be described as read-only; MCX OPTFUT remains a read-only quote probe, not a full options analysis engine. Do not advertise full MCX options coverage.
+- This scope decision closes the question of whether BSE individual-stock F&O must be validated for this release; it does **not** waive the four-index real-provider checks, any other mandatory release gate, or production rollback readiness.
+- Production release remains **NOT APPROVED FOR DEPLOYMENT**. PR #41 remains Draft. No merge, deployment, restart, production database/schema write, or live-trading enablement is authorized by this scope decision.
+- Paper-only mode and KILL_SWITCH protection must remain in force.
