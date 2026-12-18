@@ -1889,6 +1889,12 @@ async def strike_recommendation(
             liquidity_warnings.append(f"{s['strike']} {s['type']} ({s.get('expiry','')}): {liq['reason']}")
         strikes.append(s)
 
+    # Ledger identity defaults apply to every response path, including
+    # non-actionable signals that do not enter the capture block.
+    ledger_event_id = None
+    ledger_key = None
+    ledger_duplicate = None
+
     # DAILY_SIGNAL_LEDGER_CAPTURE_P0
     # Permanent evidence capture for actionable signals only.
     # `strikes[0]` is the authoritative selected contract after the final
@@ -1940,7 +1946,7 @@ async def strike_recommendation(
         )
 
         try:
-            await record_daily_signal_ledger(
+            _ledger_result = await record_daily_signal_ledger(
                 symbol=symbol,
                 action=best,
                 option_type=(
@@ -2111,6 +2117,16 @@ async def strike_recommendation(
                     "last_confirmation_at"
                 ),
             )
+            if isinstance(_ledger_result, dict):
+                _event_id = _ledger_result.get("id")
+                _event_key = _ledger_result.get("ledger_key")
+                if _event_id is not None and _event_key:
+                    ledger_event_id = int(_event_id)
+                    ledger_key = str(_event_key)
+                    ledger_duplicate = bool(
+                        _ledger_result.get("duplicate", False)
+                    )
+
         except Exception as _ledger_exc:
             logger.warning(
                 "Daily signal ledger capture failed: %s",
@@ -2297,6 +2313,9 @@ async def strike_recommendation(
         # Opportunity data is visible for analysis even when entry authority denies a paper entry.
         # Keep the legacy `strikes` field risk-gated for execution-oriented consumers.
         "opportunity_action": best if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else "WAIT",
+        "ledger_event_id": ledger_event_id,
+        "ledger_key": ledger_key,
+        "ledger_duplicate": ledger_duplicate,
         "opportunity_strikes": strikes if best in ("BUY CE", "BUY PE", "SELL CE", "SELL PE") else [],
         "opportunity_entry_status": "PAPER_ENTRY_ALLOWED" if fresh_entry_allowed else "ANALYSIS_ONLY",
         "opportunity_entry_reason": v3_gate.get("reason") if not fresh_entry_allowed else None,

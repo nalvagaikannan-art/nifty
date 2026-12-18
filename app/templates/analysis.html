@@ -408,6 +408,7 @@
   </div>
   <!-- Warnings bar -->
   <div id="warnings-bar" style="display:none;margin-bottom:.75rem;"></div>
+  <div id="signal-ledger-event" style="display:none;margin:.5rem 0;padding:.55rem .7rem;border:1px solid var(--border);border-radius:8px;font-size:.78rem;color:var(--text2);"></div>
   <div id="strikes-loading" style="color:var(--text2);font-size:.88rem;">Loading recommendations...</div>
   <div id="strikes-wait" style="display:none;padding:.75rem;background:rgba(255,200,0,.08);border-radius:8px;border:1px solid rgba(255,200,0,.2);">
     <span style="color:#ffd700;font-weight:700;">⏸ WAIT — No high-quality setup</span>
@@ -1157,6 +1158,21 @@ var rk = d.v2_risk || {};
 function renderStrikes(d){
   if(!d){ $('#strikes-loading').hide(); return; }
   $('#strikes-loading').hide();
+
+  // CANONICAL_LEDGER_EVENT_IDENTITY:
+  // This is the saved Ledger event created by this strategy response.
+  // It is not a claim that the current live recommendation is unchanged.
+  var ledgerEventId = Number(d.ledger_event_id);
+  if(Number.isInteger(ledgerEventId) && ledgerEventId > 0){
+    var ledgerEventText = 'Saved Ledger Event #' + ledgerEventId;
+    if(d.ledger_key) ledgerEventText += ' · Key: ' + String(d.ledger_key);
+    ledgerEventText += d.ledger_duplicate === true
+      ? ' · Existing event (deduplicated)'
+      : ' · Event recorded';
+    $('#signal-ledger-event').text(ledgerEventText).show();
+  } else {
+    $('#signal-ledger-event').hide().text('');
+  }
 
   // SIGNAL_HISTORY_BEFORE_STRIKE_GUARD_20261010
   // Signal history
