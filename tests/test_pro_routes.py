@@ -20,7 +20,9 @@ class FakeFetcher:
     async def get_option_chain(self, symbol, expiry=None, strikes_each_side=10):
         chain = make_chain(iv=14.0)
         chain["symbol"] = symbol
-        chain.pop("lot_size", None)  # exercise the symbol-specific fallback
+        chain.pop("lot_size", None)
+        if symbol == "SENSEX":
+            chain["lot_size"] = 20  # provider metadata for the selected test expiry
         return chain
 
     async def get_volatility_info(self):

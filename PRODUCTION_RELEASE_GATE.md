@@ -151,3 +151,191 @@ Do not substitute the separate Render `nifty-pro-qa` Blueprint path in `DEPLOYME
 - Do not overwrite, restart, or deploy over this runtime until its code identity and rollback target are explicitly established.
 
 **Release status remains NOT APPROVED FOR DEPLOYMENT.** Candidate commit and CI work is authorized. Merge, deployment, service restart, production schema initialization, and production writes remain unauthorized unless separately approved by the user.
+
+## Final evidence reconciliation — 2026-12-16
+
+Application candidate commit: `91c13f140acfb36cbcd2d9b5ff6c1562eeb8eb43`
+Release-gate documentation history: evidence reconciliation `36053022d7aeeed9837981001d2393b30b630a0e`; rollback startup/task-leak evidence `535870c5b5fe7d7c08680b8c3e6b568ed82317a9`.
+CI PASS (909 tests) applies to the application candidate commit above.
+
+### Verified evidence
+- Exact candidate SHA GitHub Actions run `49789985177`: SUCCESS.
+- Python test suite: 909 passed, 1 warning.
+- Paper-only fail-closed protections: code paths and broker-call blocking tests verified.
+- Four-index instrument metadata: NIFTY, BANKNIFTY, FINNIFTY and SENSEX validated.
+- SENSEX expiry-specific lot-size handling included in candidate.
+- Authenticated dashboard, Tamil UI and Call Tracker browser QA: previously completed; do not repeat.
+- SQLite backup integrity: Dec 11 backup quick-check and foreign-key validation passed.
+- Runtime KILL_SWITCH path resolved to `/home/ubuntu/nifty-release-11420a2/data/KILL_SWITCH`; previously verified ON.
+- Rollback source anchor identified: `b5628c726a21496aa6f4bda750f0073d8e87d332`.
+
+### Remaining release limitation
+- Full production rollback rehearsal has not been established. The identified source anchor is not, by itself, a complete rollback package or proof of database compatibility.
+- MCX options remain catalogue/read-only scope; BSE individual-stock F&O is not validated.
+
+### Release decision
+- Candidate CI and the recorded QA evidence are PASS.
+- Full production rollback readiness remains PENDING.
+- Production release status remains NOT APPROVED FOR DEPLOYMENT.
+- No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized by this checklist update.
+- Paper-only mode and KILL_SWITCH protection must remain in force.
+
+## Rollback Startup and Task-Leak Rehearsal — 2026-12-16
+
+Scope: isolated rehearsal only. No production database, service, or configuration was modified.
+
+Evidence:
+- Disposable rehearsal database pre-start integrity: PASS.
+- Isolated network namespace: PASS.
+- Application lifespan startup: PASS.
+- Application lifespan shutdown: PASS.
+- Pending asyncio tasks after shutdown: 0.
+- Task leak test: PASS.
+- Post-start SQLite integrity: `quick_check=ok`.
+- Foreign-key violations: 0.
+- Database tables retained: 18.
+
+Network isolation prevented external DNS resolution for `api.ipify.org`; this was expected and no external connectivity was required for the rehearsal.
+
+Limitation:
+- This validates isolated startup, shutdown, and pending-task state.
+- It does not constitute a complete end-to-end production rollback rehearsal.
+
+Production release remains NOT APPROVED. No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized.
+
+## Verified Production Backup and Restore Rehearsal — 2026-12-17
+
+Scope: consistent SQLite backup and isolated restore rehearsal on the separate OCI Block Volume. Production service remained running; no production database or application files were modified.
+
+Evidence:
+- Source backup: `/mnt/nifty-release-rehearsal/production-live-backup-20261217-v2.db`
+- Restored copy: `/mnt/nifty-release-rehearsal/restore-rehearsal-20261217/analyzer-restored.db`
+- Both files: 4,201,656,320 bytes.
+- Source backup SHA-256: `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4a4c1c6531227743383a2796`
+- Restored copy SHA-256: `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4a4c1c6531227743383a2796`
+- SHA-256 comparison: exact match.
+- Restored database `PRAGMA quick_check`: `ok`.
+- Restored database foreign-key violations: 0.
+- Page size: 4096 bytes; page count: 1,025,795.
+- Tables: 18; indexes: 67.
+- Restore rehearsal was performed on `/mnt/nifty-release-rehearsal` (`/dev/sdb`), not on the Production root volume.
+- Source backup and restored copy were retained after verification.
+
+Result:
+- **Verified backup integrity: PASS.**
+- **Isolated restore and byte-for-byte SHA-256 verification: PASS.**
+- **No-downtime backup/restore evidence: PASS.**
+
+Limitation:
+- This proves the backup can be restored byte-for-byte and passes SQLite integrity checks.
+- It does not by itself prove a complete application rollback, service recovery, or candidate-to-production database compatibility.
+- Full production rollback readiness therefore remains PENDING. This evidence does not authorize merge, deployment, service restart, production writes, or live trading.
+
+## Candidate Application Lifecycle Rehearsal — 2026-12-18
+
+Scope: isolated candidate QA clone and candidate schema rehearsal database.
+No production service, database, broker session, or external network was touched.
+
+Evidence:
+- Candidate SHA: 1781c0408dbf7f18498cb947262fc2e4dc2744ab.
+- Application lifespan startup: PASS.
+- Seven background collector tasks created and running: 7/7.
+- Angel One warmup task: not started (credentials disabled in isolated test).
+- Application lifespan shutdown: PASS.
+- Background collector tasks cancelled and completed: 7/7.
+- Pending asyncio task leaks after shutdown: 0.
+- DataFetcher, global-market, economic-calendar cleanup and Angel feed stop were mocked to prevent external effects.
+
+Result:
+- **Isolated candidate lifecycle startup/shutdown: PASS.**
+- **Background task cancellation: PASS.**
+- **Pending task leak check: PASS.**
+
+Limitation:
+- Collector implementations and external service cleanup were mocked.
+- This does not prove real-provider connectivity, full production service recovery,
+  or a complete end-to-end rollback.
+- Full production rollback readiness remains PENDING.
+- Production release remains NOT APPROVED FOR DEPLOYMENT.
+
+## Rollback Source Compatibility and Isolated Lifecycle Rehearsal — 2026-12-18
+
+Scope: detached rollback worktree at the exact historical rollback source
+commit, using only the isolated restored database copy and a separate schema
+test copy. No Production service, Production database, broker session, or
+external network was touched.
+
+Rollback source identity:
+- Worktree: `/home/ubuntu/nifty-rollback-qa-b5628c7`
+- Exact source commit: `b5628c726a21496aa6f4bda750f0073d8e87d332`
+- Commit subject: `fix: retry Gemini once on invalid JSON response`
+- Rollback and candidate `requirements.txt` files were identical.
+
+Database compatibility evidence:
+- Read-only reference DB:
+  `/mnt/nifty-release-rehearsal/restore-rehearsal-20261217/analyzer-restored.db`
+- Separate schema initialization target:
+  `/mnt/nifty-release-rehearsal/rollback-b5628c7-schema-test.db`
+- Reference DB and test copy initially had the same SHA-256:
+  `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4c1c6531227743383a2796`
+- Rollback ORM metadata tables: 18; restored DB tables: 18.
+- Missing tables: none; extra tables: none.
+- Column mismatches: none.
+- Unique-constraint mismatches: none.
+- Foreign-key definition mismatches: none.
+- SQLite `quick_check`: `ok`; foreign-key violations: 0.
+- Rollback schema initialization against the separate test copy: PASS.
+- After initialization, both the reference DB and test copy retained the
+  same SHA-256 shown above; the reference DB was not modified.
+
+Rollback HTTP/auth smoke:
+- `app.main` import succeeded; 91 routes registered.
+- ASGI transport checks (without entering application lifespan):
+  `/healthz` returned 200; unauthenticated `/dashboard` and
+  `/api/pro/status` returned 401; authenticated `/dashboard` returned 200.
+- HTTP/auth smoke: PASS.
+
+Rollback application lifecycle rehearsal:
+- Exact rollback source lifespan was entered and exited using the isolated
+  schema test DB.
+- Seven collector tasks were replaced with blocking test coroutines:
+  7 started; 7 cancelled/completed during shutdown.
+- Angel One configuration was disabled for this rehearsal; warmup task
+  was not started.
+- DataFetcher, global-market, economic-calendar cleanup and Angel feed
+  stop were mocked to prevent external effects.
+- Pending asyncio tasks after shutdown: 0.
+- Isolated rollback lifecycle rehearsal: PASS.
+- Broker and external network: NOT TOUCHED.
+
+Limitations:
+- Collector implementations and external cleanup operations were mocked.
+- HTTP/auth checks used ASGI transport without the application lifespan.
+- This does not validate real provider connectivity, real broker feed
+  recovery, production service recovery, or a complete end-to-end
+  production rollback under a maintenance window.
+- The rehearsal is evidence of rollback-source schema compatibility and
+  isolated application lifecycle behavior only; it is not proof that the
+  entire production rollback procedure is ready.
+
+Decision:
+- Rollback-source schema compatibility rehearsal: PASS.
+- Isolated rollback HTTP/auth smoke: PASS.
+- Isolated mocked rollback lifecycle and task-leak check: PASS.
+- Full production rollback readiness: PENDING.
+- Production release remains NOT APPROVED FOR DEPLOYMENT.
+- No merge, deployment, restart, Production schema initialization,
+  Production database write, or live-trading enablement is authorized.
+- Paper-only mode and KILL_SWITCH protection must remain in force.
+
+
+## Validated Release Scope Decision — 2026-12-18
+
+The release scope is intentionally limited as follows:
+
+- **Validated index scope:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX only, subject to the outstanding real-provider validation gate for all four indices. Instrument-master metadata and code mapping do not substitute for live quote/candle validation.
+- **BSE individual-stock F&O:** explicitly excluded from this release's validated scope. Do not advertise or present BSE individual-stock F&O analysis as supported or validated.
+- **MCX:** analysis-only scope. MCX futures analysis/opportunity logging may be described as read-only; MCX OPTFUT remains a read-only quote probe, not a full options analysis engine. Do not advertise full MCX options coverage.
+- This scope decision closes the question of whether BSE individual-stock F&O must be validated for this release; it does **not** waive the four-index real-provider checks, any other mandatory release gate, or production rollback readiness.
+- Production release remains **NOT APPROVED FOR DEPLOYMENT**. PR #41 remains Draft. No merge, deployment, restart, production database/schema write, or live-trading enablement is authorized by this scope decision.
+- Paper-only mode and KILL_SWITCH protection must remain in force.

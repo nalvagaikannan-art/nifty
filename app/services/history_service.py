@@ -1306,6 +1306,50 @@ async def get_option_price_change_since(
     }
 
 
+# Versioned compact history payload. Keep all fields consumed by
+# Accuracy, signal replay, and frozen entry-risk validation.
+AI_HISTORY_PAYLOAD_VERSION = 1
+
+AI_HISTORY_FIELDS = frozenset({
+    "market_snapshot_timestamp",
+    "symbol",
+    "all_reasons",
+    "market_bias",
+    "max_pain",
+    "technicals",
+    "vix",
+    "preferred_side",
+    "signal_lifecycle",
+    "signal_active_side",
+    "confidence",
+    "signal_strength",
+    "signal_action",
+    "best_strategy",
+    "volatility_regime",
+    "metadata_version",
+    "fresh_entry_allowed",
+    "entry_risk_authority",
+    "recommended_option",
+})
+
+
+def compact_ai_history_result(result: Dict) -> Dict:
+    """Return a compact, versioned AI history snapshot.
+
+    Nested recommendation and risk-authority objects are deliberately
+    preserved intact because premium accuracy validates the exact contract.
+    """
+    if not isinstance(result, dict):
+        return {}
+    compact = {
+        key: value
+        for key, value in result.items()
+        if key in AI_HISTORY_FIELDS
+    }
+    compact["history_payload_version"] = AI_HISTORY_PAYLOAD_VERSION
+    return compact
+
+
 async def analysis_history_due(
     symbol: str,
     snapshot_timestamp: str = None,
@@ -1430,10 +1474,16 @@ async def _save_analysis_result_unlocked(
                         )
                         return
 
+            persisted_result = (
+                compact_ai_history_result(result)
+                if analysis_type == "ai"
+                else result
+            )
+
             row = AnalysisResult(
                 symbol=symbol,
                 analysis_type=analysis_type,
-                result=result,
+                result=persisted_result,
             )
             session.add(row)
             await session.commit()
