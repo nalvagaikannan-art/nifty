@@ -92,7 +92,7 @@
     if(!sigs.length){ $('pro-signals').innerHTML = '<div>இப்போது SELL சிக்னல் இல்லை (WAIT).</div>'; return; }
     $('pro-signals').innerHTML = sigs.map((s,i)=>`
       <div class="pro-card" style="margin:.6rem 0">
-        <b>${esc(s.type)}</b> <span class="pro-chip">Confidence ${esc(s.confidence)}</span>
+        <b>${esc(s.type)}</b> <span class="pro-chip">Signal strength ${esc(s.confidence)}</span>
         <span class="pro-chip ${s.defined_risk?'pro-good':'pro-bad'}">${s.defined_risk?'Defined risk':'NAKED — வரம்பற்ற அபாயம்'}</span>
         ${s.expiry_note?`<div class="pro-warn">${esc(s.expiry_note)}</div>`:''}
         ${legsTable((s.hedge_legs||[]).concat(s.legs||[]))}

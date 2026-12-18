@@ -1537,6 +1537,7 @@ font-weight: 700;
     </style>
 </head>
 <body>
+<div style="background:#7f1d1d;color:#fff;padding:8px;text-align:center;font-size:13px">⚠ HIGH RISK. Paper trading only. Signal strength is NOT a win probability. இது வெற்றி உத்தரவாதம் அல்ல.</div>
 
     <!-- ═══ TOP NAV ═══ -->
     <nav class="topnav" id="topNav">
@@ -1864,7 +1865,7 @@ font-weight: 700;
                     ${row('Liquidity', m.liquidity, 'b')}
                     ${row('Institutional', m.institutional, 'pu')}
                     ${row('Trend', m.trend, 'g')}
-                    ${row('Confidence', m.confidence, 'y')}
+                    ${row('Score', m.confidence, 'y')}
                 </div>
             `;
 
@@ -1910,7 +1911,7 @@ font-weight: 700;
                     <div style="flex:1;min-width:120px;">
                         <div class="sig-label ${sc}">${raw}</div>
                         <div class="sig-meta">
-                            Confidence: <b>${fmt(conf,0)}%</b>
+                            Score: <b>${fmt(conf,0)}/100</b>
                             &nbsp;·&nbsp; Risk: <b style="color:${riskColor}">${riskLabel}</b>
                             ${forecast ? `&nbsp;·&nbsp; Forecast: <b style="color:var(--b)">${forecast}</b>` : ''}
                             ${invalidation ? `<br>Invalidation: <b style="color:var(--r)">${invalidation}</b>` : ''}
@@ -1942,7 +1943,7 @@ font-weight: 700;
                 ['Liquidity', s.liquidity, 'b'],
                 ['Institutional', s.institutional, 'pu'],
                 ['Trend', s.trend, 'g'],
-                ['Confidence', s.confidence, 'y'],
+                ['Score', s.confidence, 'y'],
             ];
             el.innerHTML = `<div class="score-list">${items.map(([label, val, color]) => {
                 const v = val !== undefined && !isNaN(val) ? Number(val) : null;
@@ -2264,7 +2265,7 @@ font-weight: 700;
                 ['Risk', data.risk_level || 'medium', data.risk_level === 'very_low' ? 'low' : data.risk_level === 'low' ?
                     'low' : data.risk_level === 'medium' ? 'medium' : data.risk_level === 'high' ? 'high' : 'vhigh'
                 ],
-                ['Confidence', data.confidence ?? 0, data.confidence >= 70 ? 'low' : data.confidence >= 40 ? 'medium' :
+                ['Score', data.confidence ?? 0, data.confidence >= 70 ? 'low' : data.confidence >= 40 ? 'medium' :
                     'high'
                 ],
                 ['Probability', data.probability ?? 0, data.probability >= 70 ? 'low' : data.probability >= 40 ?
