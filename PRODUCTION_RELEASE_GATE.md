@@ -202,3 +202,31 @@ Limitation:
 - It does not constitute a complete end-to-end production rollback rehearsal.
 
 Production release remains NOT APPROVED. No production merge, deployment, restart, schema initialization, database write, or live-trading enablement is authorized.
+
+## Verified Production Backup and Restore Rehearsal — 2026-12-17
+
+Scope: consistent SQLite backup and isolated restore rehearsal on the separate OCI Block Volume. Production service remained running; no production database or application files were modified.
+
+Evidence:
+- Source backup: `/mnt/nifty-release-rehearsal/production-live-backup-20261217-v2.db`
+- Restored copy: `/mnt/nifty-release-rehearsal/restore-rehearsal-20261217/analyzer-restored.db`
+- Both files: 4,201,656,320 bytes.
+- Source backup SHA-256: `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4a4c1c6531227743383a2796`
+- Restored copy SHA-256: `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4a4c1c6531227743383a2796`
+- SHA-256 comparison: exact match.
+- Restored database `PRAGMA quick_check`: `ok`.
+- Restored database foreign-key violations: 0.
+- Page size: 4096 bytes; page count: 1,025,795.
+- Tables: 18; indexes: 67.
+- Restore rehearsal was performed on `/mnt/nifty-release-rehearsal` (`/dev/sdb`), not on the Production root volume.
+- Source backup and restored copy were retained after verification.
+
+Result:
+- **Verified backup integrity: PASS.**
+- **Isolated restore and byte-for-byte SHA-256 verification: PASS.**
+- **No-downtime backup/restore evidence: PASS.**
+
+Limitation:
+- This proves the backup can be restored byte-for-byte and passes SQLite integrity checks.
+- It does not by itself prove a complete application rollback, service recovery, or candidate-to-production database compatibility.
+- Full production rollback readiness therefore remains PENDING. This evidence does not authorize merge, deployment, service restart, production writes, or live trading.
