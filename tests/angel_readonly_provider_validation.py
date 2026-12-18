@@ -11,7 +11,24 @@ from dotenv import load_dotenv
 
 load_dotenv("/home/ubuntu/nifty/.env", override=True)
 
-from app.services.angel_one import angel_session
+from app.services.angel_one import (
+    angel_session,
+    AngelOneError,
+    AngelOneAuthError,
+)
+
+
+def safe_error_category(exc):
+    if isinstance(exc, AngelOneAuthError):
+        return "auth_error"
+    if angel_session._is_rate_limit_error(exc):
+        return "rate_limit_or_access_denied"
+    if angel_session._is_invalid_token(exc):
+        return "invalid_token"
+    if isinstance(exc, AngelOneError):
+        return "angel_api_error"
+    return type(exc).__name__
+
 
 SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 IST = ZoneInfo("Asia/Kolkata")
@@ -42,7 +59,7 @@ async def main():
             print(f"{symbol} LTP: {'PASS' if valid_quote else 'FAIL'}")
             results.append(valid_quote)
         except Exception as exc:
-            print(f"{symbol} LTP: FAIL ({type(exc).__name__})")
+            print(f"{symbol} LTP: FAIL ({safe_error_category(exc)})")
             results.append(False)
 
         try:
@@ -61,7 +78,7 @@ async def main():
             )
             results.append(valid_candles)
         except Exception as exc:
-            print(f"{symbol} CANDLES: FAIL ({type(exc).__name__})")
+            print(f"{symbol} CANDLES: FAIL ({safe_error_category(exc)})")
             results.append(False)
 
     passed = sum(results)
