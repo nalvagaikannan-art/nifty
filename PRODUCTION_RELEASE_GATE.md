@@ -257,3 +257,73 @@ Limitation:
   or a complete end-to-end rollback.
 - Full production rollback readiness remains PENDING.
 - Production release remains NOT APPROVED FOR DEPLOYMENT.
+
+## Rollback Source Compatibility and Isolated Lifecycle Rehearsal — 2026-12-18
+
+Scope: detached rollback worktree at the exact historical rollback source
+commit, using only the isolated restored database copy and a separate schema
+test copy. No Production service, Production database, broker session, or
+external network was touched.
+
+Rollback source identity:
+- Worktree: `/home/ubuntu/nifty-rollback-qa-b5628c7`
+- Exact source commit: `b5628c726a21496aa6f4bda750f0073d8e87d332`
+- Commit subject: `fix: retry Gemini once on invalid JSON response`
+- Rollback and candidate `requirements.txt` files were identical.
+
+Database compatibility evidence:
+- Read-only reference DB:
+  `/mnt/nifty-release-rehearsal/restore-rehearsal-20261217/analyzer-restored.db`
+- Separate schema initialization target:
+  `/mnt/nifty-release-rehearsal/rollback-b5628c7-schema-test.db`
+- Reference DB and test copy initially had the same SHA-256:
+  `fc31332c9f7bffdd1eb27136d29ca90dab49ab4c4c1c6531227743383a2796`
+- Rollback ORM metadata tables: 18; restored DB tables: 18.
+- Missing tables: none; extra tables: none.
+- Column mismatches: none.
+- Unique-constraint mismatches: none.
+- Foreign-key definition mismatches: none.
+- SQLite `quick_check`: `ok`; foreign-key violations: 0.
+- Rollback schema initialization against the separate test copy: PASS.
+- After initialization, both the reference DB and test copy retained the
+  same SHA-256 shown above; the reference DB was not modified.
+
+Rollback HTTP/auth smoke:
+- `app.main` import succeeded; 91 routes registered.
+- ASGI transport checks (without entering application lifespan):
+  `/healthz` returned 200; unauthenticated `/dashboard` and
+  `/api/pro/status` returned 401; authenticated `/dashboard` returned 200.
+- HTTP/auth smoke: PASS.
+
+Rollback application lifecycle rehearsal:
+- Exact rollback source lifespan was entered and exited using the isolated
+  schema test DB.
+- Seven collector tasks were replaced with blocking test coroutines:
+  7 started; 7 cancelled/completed during shutdown.
+- Angel One configuration was disabled for this rehearsal; warmup task
+  was not started.
+- DataFetcher, global-market, economic-calendar cleanup and Angel feed
+  stop were mocked to prevent external effects.
+- Pending asyncio tasks after shutdown: 0.
+- Isolated rollback lifecycle rehearsal: PASS.
+- Broker and external network: NOT TOUCHED.
+
+Limitations:
+- Collector implementations and external cleanup operations were mocked.
+- HTTP/auth checks used ASGI transport without the application lifespan.
+- This does not validate real provider connectivity, real broker feed
+  recovery, production service recovery, or a complete end-to-end
+  production rollback under a maintenance window.
+- The rehearsal is evidence of rollback-source schema compatibility and
+  isolated application lifecycle behavior only; it is not proof that the
+  entire production rollback procedure is ready.
+
+Decision:
+- Rollback-source schema compatibility rehearsal: PASS.
+- Isolated rollback HTTP/auth smoke: PASS.
+- Isolated mocked rollback lifecycle and task-leak check: PASS.
+- Full production rollback readiness: PENDING.
+- Production release remains NOT APPROVED FOR DEPLOYMENT.
+- No merge, deployment, restart, Production schema initialization,
+  Production database write, or live-trading enablement is authorized.
+- Paper-only mode and KILL_SWITCH protection must remain in force.
