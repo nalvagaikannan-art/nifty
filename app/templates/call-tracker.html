@@ -283,7 +283,7 @@
       const $tr = $('<tr>');
       const cells = [
         fmtTime(c.timestamp),
-        c.symbol + ' | ' + c.action + '\n' + statusText(c.fresh_entry_status),
+        c.symbol + ' | ' + c.action + '\nLedger Event #' + c.id + '\n' + statusText(c.fresh_entry_status),
         c.option_type + ' ' + c.strike + '\nExpiry: ' + (c.expiry || '?'),
         'Entry: ' + fmtMoney(c.entry_price == null ? levels.entry : c.entry_price) +
           '\nLast: ' + fmtMoney(e.last_quote_price) +

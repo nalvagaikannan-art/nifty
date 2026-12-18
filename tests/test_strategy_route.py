@@ -324,6 +324,11 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
 
     async def fake_ledger(**kwargs):
         ledger_calls.append(kwargs)
+        return {
+            "id": len(ledger_calls),
+            "ledger_key": f"test-ledger-{len(ledger_calls)}",
+            "duplicate": False,
+        }
 
     monkeypatch.setattr(strategy, "get_ai_analysis", fake_ai_analysis)
     monkeypatch.setattr(
@@ -425,6 +430,9 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert normal_result["entry_gate"]["fresh_entry_allowed"] is False
     assert normal_result["strikes"] == []
     assert normal_result["opportunity_action"] == "BUY CE"
+    assert normal_result["ledger_event_id"] == 1
+    assert normal_result["ledger_key"] == "test-ledger-1"
+    assert normal_result["ledger_duplicate"] is False
     assert normal_result["opportunity_entry_status"] == "ANALYSIS_ONLY"
     assert normal_result["fresh_entry_allowed"] is False
     assert normal_result["entry_risk_status"] == "ANALYSIS_ONLY"
@@ -496,6 +504,8 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert confirmed_result["best_strategy"] == "BUY CE"
     assert confirmed_result["signal_action"] == "BUY CE"
     assert confirmed_result["opportunity_action"] == "BUY CE"
+    assert confirmed_result["ledger_event_id"] == 2
+    assert confirmed_result["ledger_key"] == "test-ledger-2"
     assert confirmed_result["opportunity_entry_status"] == "PAPER_ENTRY_ALLOWED"
     assert confirmed_result["fresh_entry_allowed"] is True
     assert confirmed_result["entry_risk_status"] == "APPROVED"

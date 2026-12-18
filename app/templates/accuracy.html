@@ -839,11 +839,11 @@ function loadLedgerPerformance(loadId = accuracyLoadGeneration, symbol = current
             const fresh = d.fresh_entry_performance;
             $('#fresh-entry-performance').hide();
 
-            if (!fresh || fresh.metadata_version !== 1) {
+            if (!fresh || fresh.metadata_version !== 2) {
                 $('#fresh-entry-status').removeClass('error')
                     .text(
-                        'Fresh-entry-only metrics are not available from the current backend. ' +
-                        'Deploy/restart with the updated ledger replay code to enable this panel.'
+                        'Fresh-entry-only metrics are unavailable or use an unsupported metadata version. ' +
+                        'The panel requires backend metadata version 2.'
                     )
                     .show();
             } else {

@@ -233,6 +233,9 @@ class StrategyRecommendationResponse(BaseModel):
     Extra fields are preserved for backward compatibility with branch-specific
     fields such as signal_lifecycle_reason.
     """
+    ledger_event_id: Optional[int] = None
+    ledger_key: Optional[str] = None
+    ledger_duplicate: Optional[bool] = None
     action: str
     ai_reason: str
     all_expiries: List[str]

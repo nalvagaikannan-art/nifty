@@ -1690,6 +1690,10 @@ function ltRenderAllSignalBoard(results){
       expiryText:expiryText,
       spotTimeText:spotTime ? ltFormatTimestampIST(spotTime) : 'Not available',
       analysisTimeText:analysisTime ? ltFormatTimestampIST(analysisTime) : 'Not available',
+      ledgerEventId:Number.isInteger(Number(d.ledger_event_id)) && Number(d.ledger_event_id) > 0
+        ? Number(d.ledger_event_id) : null,
+      ledgerKey:d.ledger_key ? String(d.ledger_key) : '',
+      ledgerDuplicate:d.ledger_duplicate === true,
       closed:d.market_open === false ||
         String(d.market_state || '').toUpperCase().includes('CLOSED')
     });
@@ -1754,6 +1758,13 @@ function ltRenderAllSignalBoard(results){
       '</div>' +
       '<div class="lt-all-signal-price-foot">Analysis updated (IST): ' +
         ltEsc(r.analysisTimeText) + '</div>' +
+      (r.ledgerEventId
+        ? '<div class="lt-all-signal-price-foot">Saved Ledger Event #' +
+          ltEsc(r.ledgerEventId) +
+          (r.ledgerDuplicate ? ' · Existing event (deduplicated)' : ' · Event recorded') +
+          (r.ledgerKey ? '<br>Event key: ' + ltEsc(r.ledgerKey) : '') +
+          '</div>'
+        : '<div class="lt-all-signal-price-foot">No saved Ledger event for this response</div>') +
       '</div>';
   }).join('');
 }
