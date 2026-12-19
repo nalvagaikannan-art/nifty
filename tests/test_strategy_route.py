@@ -192,6 +192,14 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     import asyncio
     import app.api.routes.strategy as strategy
 
+    opportunity_calls = []
+
+    async def fake_record_opportunity(**kwargs):
+        opportunity_calls.append(kwargs)
+        return {"id": len(opportunity_calls), "duplicate": False}
+
+    monkeypatch.setattr(strategy, "record_opportunity", fake_record_opportunity)
+
     class FakeAnalyzer:
         async def get_full_market_overview(self, symbol, expiry=None, cache_bust=""):
             return {
@@ -307,6 +315,21 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     )
     assert result["symbol"] == "SENSEX"
     assert saved["symbol"] == "SENSEX"
+
+    expected_actions = {"BUY CE", "BUY PE", "SELL CE", "SELL PE", "WAIT"}
+    first_cycle = opportunity_calls[:5]
+    assert len(first_cycle) == 5
+    assert {item["opportunity_action"] for item in first_cycle} == expected_actions
+
+    first_by_action = {item["opportunity_action"]: item for item in first_cycle}
+    assert first_by_action["WAIT"]["direction"] == "NONE"
+    assert first_by_action["WAIT"]["risk_status"] == "NOT_APPLICABLE"
+    assert first_by_action["WAIT"]["strike"] is None
+    assert first_by_action["SELL CE"]["risk_status"] == "UNASSESSED"
+    assert first_by_action["SELL PE"]["risk_status"] == "UNASSESSED"
+    assert first_by_action["BUY CE"]["risk_status"] == "NOT_ASSESSED"
+    assert first_by_action["BUY PE"]["risk_status"] == "NOT_ASSESSED"
+
     assert len(history_calls) == 1
     call_args, call_kwargs = history_calls[0]
     assert call_args[0] == "SENSEX"
@@ -335,15 +358,17 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
         strategy, "_v3_entry_gate",
         lambda *args, **kwargs: {"allowed": True, "reason": "test gate"},
     )
-    monkeypatch.setattr(
-        strategy, "_pick_strikes",
-        lambda chain_data, *args, **kwargs: [{
+    def fake_pick_strikes(chain_data, is_call, *args, **kwargs):
+        option_type = "CE" if is_call else "PE"
+        return [{
             "symbol": chain_data.get("symbol"),
-            "strike": 100.0, "type": "CE", "expiry": "08-Oct-2026",
+            "strike": 100.0, "type": option_type,
+            "expiry": "08-Oct-2026",
             "ltp": 2.0, "entry_price": 2.0, "oi": 1000, "volume": 5000,
             "delta": 0.5, "theta_per_day": -1.0,
-        }],
-    )
+        }]
+
+    monkeypatch.setattr(strategy, "_pick_strikes", fake_pick_strikes)
     monkeypatch.setattr(
         strategy, "_liquidity_filter",
         lambda *args, **kwargs: {"liquid": True, "warning": ""},
@@ -450,6 +475,29 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert normal_kwargs["ai_result"] is normal_ai_result
     assert normal_kwargs["ai_unavailable"] is False
     assert len(ledger_calls) == 1
+    second_cycle = opportunity_calls[5:10]
+    assert len(second_cycle) == 5
+    assert {item["opportunity_action"] for item in second_cycle} == expected_actions
+
+    second_by_action = {
+        item["opportunity_action"]: item for item in second_cycle
+    }
+    assert second_by_action["BUY CE"]["risk_status"] in (
+        "APPROVED", "REJECTED", "UNASSESSED", "ERROR"
+    )
+    assert second_by_action["BUY CE"]["evidence"]["risk_assessed_action"] == "BUY CE"
+    assert second_by_action["BUY CE"]["evidence"]["fresh_entry_allowed"] is False
+    assert second_by_action["WAIT"]["risk_status"] == "NOT_APPLICABLE"
+
+    for action in ("BUY CE", "SELL CE"):
+        assert second_by_action[action]["evidence"]["candidate_contract"]["type"] == "CE"
+    for action in ("BUY PE", "SELL PE"):
+        assert second_by_action[action]["evidence"]["candidate_contract"]["type"] == "PE"
+
+    assert second_by_action["BUY CE"]["direction"] == "CALL"
+    assert second_by_action["BUY PE"]["direction"] == "PUT"
+    assert second_by_action["SELL CE"]["direction"] == "CALL"
+    assert second_by_action["SELL PE"]["direction"] == "PUT"
 
     ledger_snapshot = ledger_calls[0]["entry_snapshot"]
     assert ledger_snapshot["levels_basis"] == (
@@ -511,6 +559,23 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     assert confirmed_result["entry_risk_status"] == "APPROVED"
     assert confirmed_result["entry_gate"]["fresh_entry_allowed"] is True
     assert len(ledger_calls) == 2
+    third_cycle = opportunity_calls[10:15]
+    assert len(third_cycle) == 5
+    assert {item["opportunity_action"] for item in third_cycle} == expected_actions
+
+    third_by_action = {
+        item["opportunity_action"]: item for item in third_cycle
+    }
+    assert third_by_action["BUY CE"]["evidence"]["risk_assessed_action"] == "BUY CE"
+    assert third_by_action["BUY CE"]["evidence"]["fresh_entry_allowed"] is True
+    assert third_by_action["WAIT"]["risk_status"] == "NOT_APPLICABLE"
+
+    for action in ("BUY CE", "SELL CE"):
+        assert third_by_action[action]["evidence"]["candidate_contract"]["type"] == "CE"
+    for action in ("BUY PE", "SELL PE"):
+        assert third_by_action[action]["evidence"]["candidate_contract"]["type"] == "PE"
+
+    assert len(opportunity_calls) == 15
 
     confirmed_snapshot = ledger_calls[-1]["entry_snapshot"]
     confirmed_capture = confirmed_snapshot["forward_paper_capture"]
