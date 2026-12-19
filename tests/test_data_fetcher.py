@@ -660,6 +660,7 @@ def test_merge_live_option_ticks_preserves_ws_exchange_timestamp(monkeypatch):
     received_at = time.time()
     exchange_ts = "2026-10-13T11:25:25+05:30"
     exchange_ts_ms = 1791870925000
+    last_traded_ts = 1791870924
 
     snapshot = {
         "12345": {
@@ -671,6 +672,7 @@ def test_merge_live_option_ticks_preserves_ws_exchange_timestamp(monkeypatch):
             "askPrice": 101.5,
             "timestamp": exchange_ts,
             "exchange_timestamp": exchange_ts_ms,
+            "last_traded_timestamp": last_traded_ts,
             "source": "angel_one_websocket",
         }
     }
@@ -713,7 +715,9 @@ def test_merge_live_option_ticks_preserves_ws_exchange_timestamp(monkeypatch):
     assert leg["live_ws_quote"]["bid"] == 100.5
     assert leg["live_ws_quote"]["ask"] == 101.5
     assert leg["live_ws_quote"]["source"] == "angel_one_websocket"
+    assert leg["live_ws_quote"]["last_traded_timestamp"] == last_traded_ts
     assert leg["live_ws"] is True
+    assert leg["live_ws_last_traded_timestamp"] == last_traded_ts
     assert leg["live_ws_exchange_timestamp"] == exchange_ts
     assert leg["live_ws_exchange_timestamp_ms"] == exchange_ts_ms
     assert leg["exchangeFeedTime"] == "13-Oct-2026 11:24:00"

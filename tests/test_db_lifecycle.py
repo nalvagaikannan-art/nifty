@@ -14,6 +14,8 @@ class _FakeConnection:
 
     async def exec_driver_sql(self, statement):
         self.statements.append(statement)
+        if statement.startswith("PRAGMA table_info"):
+            return []
 
 
 class _FakeBegin:
@@ -53,7 +55,10 @@ async def test_schema_is_created_once_for_postgresql_without_sqlite_pragmas():
 
     assert metadata.create_all_calls == 1
     assert len(engine.connection.schema_callbacks) == 1
-    assert engine.connection.statements == []
+    assert engine.connection.statements == [
+        "ALTER TABLE option_quote_history "
+        "ADD COLUMN IF NOT EXISTS ws_last_traded_timestamp VARCHAR"
+    ]
 
 
 @pytest.mark.asyncio
@@ -65,6 +70,9 @@ async def test_sqlite_schema_initialization_applies_wal_pragmas():
 
     assert len(engine.connection.schema_callbacks) == 1
     assert engine.connection.statements == [
+        "PRAGMA table_info(option_quote_history)",
+        "ALTER TABLE option_quote_history "
+        "ADD COLUMN ws_last_traded_timestamp VARCHAR",
         "PRAGMA journal_mode=WAL",
         "PRAGMA synchronous=NORMAL",
     ]
@@ -122,6 +130,14 @@ async def test_real_sqlite_schema_initialization_preserves_existing_rows_and_is_
                 "INSERT INTO daily_signal_ledger (id, ledger_key) "
                 "VALUES (701, 'preserve-existing-ledger-row')"
             )
+            await conn.exec_driver_sql(
+                "CREATE TABLE option_quote_history "
+                "(id INTEGER PRIMARY KEY, symbol VARCHAR NOT NULL)"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO option_quote_history (id, symbol) "
+                "VALUES (801, 'NIFTY26DEC25000CE')"
+            )
 
         await initialize_database_schema(test_engine, Base.metadata)
 
@@ -135,6 +151,23 @@ async def test_real_sqlite_schema_initialization_preserves_existing_rows_and_is_
                 )
             ).one()
             assert tuple(existing) == (701, "preserve-existing-ledger-row")
+
+            quote = (
+                await conn.execute(
+                    text(
+                        "SELECT id, symbol FROM option_quote_history WHERE id = 801"
+                    )
+                )
+            ).one()
+            assert tuple(quote) == (801, "NIFTY26DEC25000CE")
+            quote_columns = (
+                await conn.exec_driver_sql(
+                    "PRAGMA table_info(option_quote_history)"
+                )
+            ).all()
+            assert "ws_last_traded_timestamp" in {
+                column[1] for column in quote_columns
+            }
 
             columns = (
                 await conn.exec_driver_sql("PRAGMA table_info(daily_signal_ledger)")

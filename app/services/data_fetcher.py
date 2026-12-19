@@ -2484,7 +2484,8 @@ class DataFetcher:
         chain["live_option_ticks_merged"] = 0
         fields = ("live_ws", "live_ws_received_at", "live_ws_age_sec",
                   "live_ws_source", "live_ws_exchange_timestamp",
-                  "live_ws_exchange_timestamp_ms", "live_ws_quote")
+                  "live_ws_exchange_timestamp_ms",
+                  "live_ws_last_traded_timestamp", "live_ws_quote")
         for row in rows:
             if isinstance(row, dict):
                 for name in ("CE", "PE"):
@@ -2580,6 +2581,7 @@ class DataFetcher:
                 quote["source"] = "angel_one_websocket"
                 quote["exchange_timestamp"] = tick.get("timestamp")
                 quote["exchange_timestamp_ms"] = tick.get("exchange_timestamp")
+                quote["last_traded_timestamp"] = tick.get("last_traded_timestamp")
                 leg["live_ws_quote"] = quote
 
                 leg["live_ws"] = True
@@ -2588,6 +2590,7 @@ class DataFetcher:
                 leg["live_ws_source"] = "angel_one_websocket"
                 leg["live_ws_exchange_timestamp"] = tick.get("timestamp")
                 leg["live_ws_exchange_timestamp_ms"] = tick.get("exchange_timestamp")
+                leg["live_ws_last_traded_timestamp"] = tick.get("last_traded_timestamp")
                 merged += 1
 
         if merged:

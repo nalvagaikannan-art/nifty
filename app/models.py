@@ -185,6 +185,7 @@ class OptionQuoteHistory(Base):
     ws_received_at = Column(Float, nullable=True)
     ws_exchange_timestamp = Column(String, nullable=True)
     ws_exchange_timestamp_ms = Column(String, nullable=True)
+    ws_last_traded_timestamp = Column(String, nullable=True)
 
     __table_args__ = (
         Index(

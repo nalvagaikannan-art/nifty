@@ -1577,6 +1577,7 @@ async def save_option_quote_snapshot(chain, fallback_symbol: str = "") -> bool:
                 ws_received_at = ws_received
                 ws_exchange_timestamp = ws.get("exchange_timestamp")
                 ws_exchange_timestamp_ms = ws.get("exchange_timestamp_ms")
+                ws_last_traded_timestamp = ws.get("last_traded_timestamp")
             else:
                 last_price = positive(leg.get("lastPrice"))
                 bid = positive(leg.get("bidprice", leg.get("bid")))
@@ -1585,6 +1586,7 @@ async def save_option_quote_snapshot(chain, fallback_symbol: str = "") -> bool:
                 ws_received_at = None
                 ws_exchange_timestamp = None
                 ws_exchange_timestamp_ms = None
+                ws_last_traded_timestamp = None
 
             # Avoid storing empty contract/side records.
             if last_price is None and bid is None and ask is None:
@@ -1616,6 +1618,10 @@ async def save_option_quote_snapshot(chain, fallback_symbol: str = "") -> bool:
                 ws_exchange_timestamp_ms=(
                     str(ws_exchange_timestamp_ms)
                     if ws_exchange_timestamp_ms is not None else None
+                ),
+                ws_last_traded_timestamp=(
+                    str(ws_last_traded_timestamp)
+                    if ws_last_traded_timestamp is not None else None
                 ),
             ))
 
