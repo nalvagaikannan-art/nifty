@@ -44,6 +44,7 @@ async def test_quote_history_persists_ws_and_rest_prices_without_changing_legacy
                     "ask": 101.0,
                     "exchange_timestamp": "2026-10-17T15:30:00+05:30",
                     "exchange_timestamp_ms": 1792231200000,
+                    "last_traded_timestamp": 1792231199,
                 },
             },
             "PE": {
@@ -76,6 +77,7 @@ async def test_quote_history_persists_ws_and_rest_prices_without_changing_legacy
         assert ce.ws_received_at == now
         assert ce.ws_exchange_timestamp == "2026-10-17T15:30:00+05:30"
         assert ce.ws_exchange_timestamp_ms == "1792231200000"
+        assert ce.ws_last_traded_timestamp == "1792231199"
         assert ce.exchange_trade_time == "17-Oct-2026 09:59:59"
         assert ce.recorded_at is not None
 
@@ -84,6 +86,7 @@ async def test_quote_history_persists_ws_and_rest_prices_without_changing_legacy
         assert pe.bid == 94.0
         assert pe.ask == 96.0
         assert pe.ws_received_at is None
+        assert pe.ws_last_traded_timestamp is None
         assert pe.exchange_feed_time == "17-Oct-2026 10:00:00"
     finally:
         await engine.dispose()
