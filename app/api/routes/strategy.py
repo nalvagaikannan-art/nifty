@@ -1491,6 +1491,11 @@ async def strike_recommendation(
         if _is_trade_setup else []
     )
 
+    # Preserve original selected quote before V2 levels mutate the contract.
+    _selected_candidate_contract = (
+        dict(raw_strikes[0]) if raw_strikes else None
+    )
+
     # ROUTE_LOT_SIZE_PROPAGATION_20260925
     # Exact lot size from the resolved option-chain metadata.
     from app.services.contract_specs import resolve_lot_size
@@ -1569,6 +1574,7 @@ async def strike_recommendation(
                 "sl": v2_trade_levels.get("option_sl"),
             })
 
+    _risk_assessed_action = best
     _entry_risk_result = await assess_entry_risk_authority(
         action=best,
         symbol=symbol,
@@ -1600,31 +1606,124 @@ async def strike_recommendation(
     v3_gate["risk_allowed"] = _risk_approved
     v3_gate["fresh_entry_allowed"] = fresh_entry_allowed
 
-    # Capture every scored directional option opportunity independently of
-    # whether current entry-risk authority approves a paper entry.
-    if opportunity_candidate in ("BUY CE", "BUY PE", "SELL CE", "SELL PE"):
-        _opportunity_side = "CALL" if opportunity_candidate.endswith("CE") else "PUT"
-        _opportunity_spot = market_data.get("spot") or {}
-        if not isinstance(_opportunity_spot, dict):
-            _opportunity_spot = {}
+    # Research capture: persist all four directional candidates plus WAIT.
+    # This records observations only; it never authorizes an order.
+    import hashlib as _hashlib
+
+    _opportunity_spot = market_data.get("spot") or {}
+    if not isinstance(_opportunity_spot, dict):
+        _opportunity_spot = {}
+
+    _candidate_actions = ("BUY CE", "BUY PE", "SELL CE", "SELL PE", "WAIT")
+    _risk_authority_status = str(
+        (_entry_risk_authority or {}).get("status") or ""
+    ).upper()
+    _risk_authority_reasons = (_entry_risk_authority or {}).get("reasons") or []
+    if isinstance(_risk_authority_reasons, (list, tuple)):
+        _risk_reason_text = "; ".join(
+            str(item) for item in _risk_authority_reasons
+        )
+    else:
+        _risk_reason_text = str(_risk_authority_reasons)
+
+    for _candidate_action in _candidate_actions:
+        _is_wait_candidate = _candidate_action == "WAIT"
+        _candidate_direction = (
+            "NONE" if _is_wait_candidate
+            else "CALL" if _candidate_action.endswith("CE")
+            else "PUT"
+        )
+        _candidate_contract = None
+        _contract_error = None
+
+        if not _is_wait_candidate:
+            try:
+                if (
+                    _candidate_action == _risk_assessed_action
+                    and _selected_candidate_contract
+                ):
+                    _candidate_contract = dict(_selected_candidate_contract)
+                else:
+                    _candidate_picks = _pick_strikes(
+                        chain,
+                        _candidate_action.endswith("CE"),
+                        spot,
+                        atr=_atr_for_picks,
+                        action=_candidate_action,
+                        assumed_hold_days=_intraday_hold_days,
+                    )
+                    if _candidate_picks:
+                        _candidate_contract = dict(_candidate_picks[0])
+            except Exception as _candidate_exc:
+                _contract_error = str(_candidate_exc)[:300]
+                logger.warning(
+                    "Candidate contract capture failed for %s %s: %s",
+                    symbol, _candidate_action, _candidate_exc,
+                )
+
+        # Freeze the resolved lot size with the exact candidate contract.
+        # Research metadata only; this does not authorize or place an order.
+        if isinstance(_candidate_contract, dict):
+            _candidate_contract["lot_size"] = int(_contract_lot_size or 0)
+
+        if _is_wait_candidate:
+            _candidate_risk_status = "NOT_APPLICABLE"
+            _candidate_risk_reason = None
+        elif _candidate_action == _risk_assessed_action:
+            _candidate_risk_status = (
+                _risk_authority_status
+                if _risk_authority_status in (
+                    "APPROVED", "REJECTED", "UNASSESSED", "ERROR"
+                )
+                else "ERROR" if _entry_risk_result.get("assessment_error")
+                else "NOT_ASSESSED"
+            )
+            _candidate_risk_reason = (
+                _risk_reason_text
+                or _entry_risk_result.get("assessment_error")
+                or v3_gate.get("reason")
+            )
+        elif _candidate_action.startswith("SELL"):
+            _candidate_risk_status = "UNASSESSED"
+            _candidate_risk_reason = (
+                "Current entry-risk authority was not run for this SELL candidate"
+            )
+        else:
+            _candidate_risk_status = "NOT_ASSESSED"
+            _candidate_risk_reason = (
+                "Recorded for research; entry-risk authority was not run for this candidate"
+            )
+
+        _cycle_identity = "|".join((
+            str(symbol).upper(),
+            str(market_data.get("timestamp") or ""),
+            _candidate_action,
+        ))
+        _candidate_event_key = _hashlib.sha256(
+            _cycle_identity.encode("utf-8")
+        ).hexdigest()
+
         await record_opportunity(
+            event_key=_candidate_event_key,
             timestamp=market_data.get("timestamp"),
             exchange="BSE" if symbol.upper() == "SENSEX" else "NSE",
             segment="INDEX_OPTIONS",
             symbol=symbol,
             instrument_type="INDEX_OPTION",
-            direction=_opportunity_side,
-            opportunity_action=opportunity_candidate,
-            quality_score=opportunity_score,
+            direction=_candidate_direction,
+            opportunity_action=_candidate_action,
+            quality_score=candidates.get(_candidate_action, 0),
             confidence=signal_strength,
             reference_price=spot,
-            expiry=expiry,
-            lifecycle=lifecycle_state,
-            risk_status="APPROVED" if fresh_entry_allowed else "DENIED",
-            risk_reason=None if fresh_entry_allowed else (
-                v3_gate.get("reason") or _entry_risk_result.get("assessment_error")
-                or "Entry-risk authority did not approve a fresh paper entry"
+            expiry=(
+                (_candidate_contract or {}).get("expiry") or expiry
             ),
+            strike=(_candidate_contract or {}).get("strike"),
+            option_type=(_candidate_contract or {}).get("type"),
+            tradingsymbol=(_candidate_contract or {}).get("tradingsymbol"),
+            lifecycle=lifecycle_state,
+            risk_status=_candidate_risk_status,
+            risk_reason=_candidate_risk_reason,
             data_source=_opportunity_spot.get("data_source")
                 or market_data.get("technical_data_source"),
             data_quality={
@@ -1634,15 +1733,28 @@ async def strike_recommendation(
                 "technical_data_source": market_data.get("technical_data_source"),
             },
             evidence={
+                "candidate_score": candidates.get(_candidate_action, 0),
                 "candidate_scores": candidates,
+                "candidate_contract": _candidate_contract,
+                "candidate_contract_available": _candidate_contract is not None,
+                "candidate_contract_error": _contract_error,
+                "risk_assessed_action": _risk_assessed_action,
+                "fresh_entry_allowed": (
+                    fresh_entry_allowed
+                    if _candidate_action == _risk_assessed_action
+                    else False
+                ),
                 "confluence": confluence,
                 "regime": regime,
                 "v3_gate": v3_gate,
                 "market_snapshot_timestamp": market_data.get("timestamp"),
             },
             invalidation={
-                "entry_risk_reason": v3_gate.get("reason"),
+                "entry_risk_reason": _candidate_risk_reason,
                 "hard_gated": bool(dec.get("hard_gated", False)),
+                "candidate_contract_unavailable": (
+                    not _is_wait_candidate and _candidate_contract is None
+                ),
             },
         )
 

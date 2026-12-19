@@ -186,6 +186,7 @@ async def test_real_sqlite_schema_initialization_preserves_existing_rows_and_is_
                 "daily_closing_reports",
                 "futures_candles",
                 "opportunity_ledger",
+                "candidate_forward_outcomes",
             }.issubset(tables)
             assert (
                 await conn.exec_driver_sql("PRAGMA quick_check")

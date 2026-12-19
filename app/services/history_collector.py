@@ -595,3 +595,44 @@ async def run_periodic_forward_paper_outcomes() -> None:
         await asyncio.sleep(
             max(0.0, PAPER_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
         )
+
+
+
+# Candidate-universe research grader; independent of approved-entry grading.
+CANDIDATE_OUTCOME_GRADING_INTERVAL_SEC = 60.0
+CANDIDATE_OUTCOME_GRADING_START_DELAY_SEC = 120.0
+
+
+async def run_periodic_candidate_forward_outcomes() -> None:
+    """Grade captured BUY/SELL/WAIT candidates; never creates orders."""
+    logger.info(
+        "Candidate forward-outcome scheduler started: interval=%.1fs",
+        CANDIDATE_OUTCOME_GRADING_INTERVAL_SEC,
+    )
+    await asyncio.sleep(CANDIDATE_OUTCOME_GRADING_START_DELAY_SEC)
+
+    while True:
+        started = asyncio.get_running_loop().time()
+        try:
+            from app.services.candidate_forward_outcomes import (
+                process_candidate_forward_outcomes,
+            )
+            stats = await process_candidate_forward_outcomes()
+            logger.info(
+                "Candidate forward-outcome cycle complete: "
+                "seen=%s created=%s graded=%s errors=%s",
+                stats.get("opportunities_seen", 0),
+                stats.get("outcomes_created", 0),
+                stats.get("outcomes_graded", 0),
+                stats.get("errors", 0),
+            )
+        except asyncio.CancelledError:
+            logger.info("Candidate forward-outcome scheduler stopped")
+            raise
+        except Exception:
+            logger.exception("Candidate forward-outcome grading failed")
+
+        elapsed = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(
+            max(0.0, CANDIDATE_OUTCOME_GRADING_INTERVAL_SEC - elapsed)
+        )

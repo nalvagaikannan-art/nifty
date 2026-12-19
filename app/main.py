@@ -27,6 +27,7 @@ from app.services.history_collector import (
     run_periodic_option_chain_snapshots,
     run_periodic_paper_capture,
     run_periodic_forward_paper_outcomes,
+    run_periodic_candidate_forward_outcomes,
 )
 from app.services.daily_closing_report import run_daily_closing_report
 from app.services.futures_candle_store import run_periodic_futures_candle_collection
@@ -115,6 +116,11 @@ async def lifespan(app: FastAPI):
     # Grades persisted forward observations; it never places orders.
     app.state.forward_paper_outcome_task = asyncio.create_task(
         run_periodic_forward_paper_outcomes()
+    )
+
+    # Independently grades every captured candidate, including rejected and WAIT.
+    app.state.candidate_forward_outcome_task = asyncio.create_task(
+        run_periodic_candidate_forward_outcomes()
     )
 
     # Low-priority contract-scoped broker candles for the CAS VWAP estimate.
@@ -217,6 +223,12 @@ async def lifespan(app: FastAPI):
     app.state.forward_paper_outcome_task.cancel()
     try:
         await app.state.forward_paper_outcome_task
+    except asyncio.CancelledError:
+        pass
+
+    app.state.candidate_forward_outcome_task.cancel()
+    try:
+        await app.state.candidate_forward_outcome_task
     except asyncio.CancelledError:
         pass
 

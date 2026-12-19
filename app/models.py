@@ -409,6 +409,86 @@ class OpportunityLedger(Base):
     )
 
 
+class CandidateForwardOutcome(Base):
+    """Per-opportunity forward observation; never an order or actual trade."""
+
+    __tablename__ = "candidate_forward_outcomes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    opportunity_id = Column(
+        Integer,
+        ForeignKey("opportunity_ledger.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    symbol = Column(String(80), nullable=False, index=True)
+    action = Column(String(32), nullable=False)
+    horizon_minutes = Column(Integer, nullable=False)
+    event_timestamp = Column(DateTime, nullable=False)
+    target_timestamp = Column(DateTime, nullable=False)
+    outcome_kind = Column(String(24), nullable=False, default="OPTION_REPLAY")
+    status = Column(String(40), nullable=False, default="pending", index=True)
+    status_reason = Column(Text, nullable=True)
+    last_evaluated_at = Column(DateTime, nullable=True)
+
+    # Frozen entry contract and quote evidence from OpportunityLedger.evidence.
+    contract_symbol = Column(String(100), nullable=True)
+    expiry = Column(String(32), nullable=True)
+    strike = Column(Float, nullable=True)
+    option_type = Column(String(8), nullable=True)
+    entry_source = Column(String(120), nullable=True)
+    option_entry_ltp = Column(Float, nullable=True)
+    option_entry_bid = Column(Float, nullable=True)
+    option_entry_ask = Column(Float, nullable=True)
+
+    # Exact same-contract, same-source target observation.
+    option_target_ltp = Column(Float, nullable=True)
+    option_target_bid = Column(Float, nullable=True)
+    option_target_ask = Column(Float, nullable=True)
+    option_target_recorded_at = Column(DateTime, nullable=True)
+    option_target_offset_seconds = Column(Float, nullable=True)
+    option_quote_source = Column(String(120), nullable=True)
+    option_quote_count = Column(Integer, nullable=True)
+
+    # Spot movement is descriptive; WAIT never receives a win/loss label.
+    spot_entry_price = Column(Float, nullable=True)
+    spot_target_price = Column(Float, nullable=True)
+    spot_target_observed_at = Column(DateTime, nullable=True)
+    spot_target_offset_seconds = Column(Float, nullable=True)
+    spot_return_pct = Column(Float, nullable=True)
+    spot_directional_return_pct = Column(Float, nullable=True)
+
+    # Hypothetical quote-based replay, not actual execution or P&L.
+    premium_raw_return_pct = Column(Float, nullable=True)
+    premium_action_adjusted_return_pct = Column(Float, nullable=True)
+    execution_aware_return_pct = Column(Float, nullable=True)
+    execution_aware_pnl_per_lot = Column(Float, nullable=True)
+
+    details = Column(JSON, nullable=True)
+    created_at = Column(
+        DateTime, nullable=False, server_default=func.now()
+    )
+    updated_at = Column(
+        DateTime, nullable=False,
+        server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "opportunity_id",
+            "horizon_minutes",
+            name="uq_candidate_forward_outcome_opportunity_horizon",
+        ),
+        Index(
+            "ix_candidate_forward_outcome_symbol_horizon_status",
+            "symbol", "horizon_minutes", "status",
+        ),
+        Index(
+            "ix_candidate_forward_outcome_target_status",
+            "target_timestamp", "status",
+        ),
+    )
+
+
 class FuturesCandle(Base):
     """Contract-scoped broker OHLCV candles; not exchange tick/trade data."""
     __tablename__ = "futures_candles"
