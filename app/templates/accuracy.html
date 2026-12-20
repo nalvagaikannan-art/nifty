@@ -24,7 +24,7 @@
         <div class="intro-card">
             <div class="intro-title">📊 இந்த page என்ன அளக்கிறது?</div>
             <div class="intro-text">
-                <b>eligible signal episodes</b> மட்டும் accuracy கணக்கில் வரும்.
+                <b>Actionable signal episodes</b> மட்டும் accuracy கணக்கில் வரும்.
                 ஒரே signal-ன் repeated snapshots ஒரு episode-ஆகக் கருதப்படும்.
                 Future market data பயன்படுத்தப்படாது.
             </div>
@@ -47,7 +47,7 @@
                 <br>
                 <b>Premium Accuracy</b> = recommended CE/PE premium outcome எப்படி?
                 <br>
-                இரண்டும் <b>same eligible episodes</b>-ஐ அடிப்படையாகக் கொண்டவை.
+                இரண்டும் <b>same actionable episodes</b>-ஐ அடிப்படையாகக் கொண்டவை.
             </div>
         </div>
     </div>
@@ -60,11 +60,11 @@
     </div>
 
     <div class="card glass acc-block" id="accuracy-chart-block" style="display:none;">
-        <h3> Accuracy Trend by Time Horizon — eligible Episodes</h3>
+        <h3> Accuracy Trend by Time Horizon — Actionable Episodes</h3>
         <div id="accuracy-horizon-chart" style="height:320px;"></div>
     </div>
 
-    <h3 style="margin:1.5rem 0 0.75rem;">🧭 Spot Direction Accuracy (eligible Episodes)</h3>
+    <h3 style="margin:1.5rem 0 0.75rem;">🧭 Spot Direction Accuracy (Actionable Episodes)</h3>
     <div class="dashboard-grid" id="signal-summary" style="margin-bottom:0.5rem; display:none;">
         <div class="card glass"><h3>Overall (60min)</h3><div class="price" id="overall-rate">--</div><div class="sub" id="overall-n">--</div></div>
         <div class="card glass"><h3>CALL BUY Accuracy</h3><div class="price ce" id="call-rate">--</div><div class="sub" id="call-n">--</div></div>
@@ -173,7 +173,7 @@
 
         <div class="dashboard-grid" style="margin-top:.75rem;">
             <div class="card glass">
-                <h3>14:40 eligible Calls</h3>
+                <h3>14:40 Actionable Calls</h3>
                 <div class="price" id="ss-calls">--</div>
                 <div class="sub">Dedicated late-session bucket</div>
             </div>
@@ -195,7 +195,7 @@
     </div>
 
     <div class="card glass acc-block" id="horizon-block" style="display:none;">
-        <h3>Spot Direction Accuracy by Horizon — eligible Episodes (5 / 10 / 15 / 30 / 60 min)</h3>
+        <h3>Spot Direction Accuracy by Horizon — Actionable Episodes (5 / 10 / 15 / 30 / 60 min)</h3>
         <table class="acc-table" id="horizon-table">
             <thead><tr><th>Horizon</th><th>Overall</th><th>CALL BUY</th><th>PUT BUY</th><th>CALL SELL</th><th>PUT SELL</th></tr></thead>
             <tbody></tbody>
@@ -432,7 +432,7 @@ function loadAll() {
 function renderBreakdown(targetSel, d, gradedField) {
     // Review #2: flat/pending/no-data shown as their own chips, never
     // folded into (or hidden behind) the headline % — so "75% accuracy"
-    // can't be misread when most eligible episodes were actually flat/ungraded.
+    // can't be misread when most actionable episodes were actually flat/ungraded.
     const overall = d.overall || {};
     const graded = overall.total_graded || 0;
     const flat = overall.flat || 0;
@@ -663,7 +663,7 @@ function loadSignalAccuracy(loadId = accuracyLoadGeneration, symbol = currentSym
 
             $('#overall-rate').text(fmtRate(d.overall.success_rate, d.overall.insufficient_data))
                 .removeClass('rate-good rate-mid rate-bad').addClass(rateClass(d.overall.success_rate));
-            $('#overall-n').text(d.overall.total_graded + ' graded / ' + (d.actionable_episodes || d.signals_seen || 0) + ' eligible episodes');
+            $('#overall-n').text(d.overall.total_graded + ' graded / ' + (d.actionable_episodes || d.signals_seen || 0) + ' actionable episodes');
 
             $('#call-rate').text(fmtRate(d.call_buy_accuracy.success_rate, d.call_buy_accuracy.insufficient_data));
             $('#call-n').text(d.call_buy_accuracy.total_graded + ' graded CALL BUY episodes');
@@ -1013,17 +1013,17 @@ function loadSessionStudy(loadId = accuracyLoadGeneration, symbol = currentSymbo
 
         if (calls === 0) {
             $('#session-study-status').text(
-                'Insufficient evidence: no eligible 14:40 calls in this period.'
+                'Insufficient evidence: no actionable 14:40 calls in this period.'
             );
         } else if (calls < 5) {
             $('#session-study-status').text(
                 'Evidence is still limited: only ' + calls +
-                ' eligible 14:40 call' + (calls === 1 ? '' : 's') +
+                ' actionable 14:40 call' + (calls === 1 ? '' : 's') +
                 '. Do not treat this as a strategy accuracy rate.'
             );
         } else {
             $('#session-study-status').text(
-                calls + ' eligible 14:40 calls observed. ' +
+                calls + ' actionable 14:40 calls observed. ' +
                 'Use sample size and coverage before drawing conclusions.'
             );
         }
@@ -1063,7 +1063,7 @@ function loadCalibration(loadId = accuracyLoadGeneration, symbol = currentSymbol
 }
 
 function maybeRenderDisagreement() {
-    // Compare Spot Direction and Premium only on the SAME eligible episodes.
+    // Compare Spot Direction and Premium only on the SAME actionable episodes.
     // Do not infer theta/IV impact from aggregate accuracy-rate gaps.
     const prem = window.__premiumAccuracy;
     if (!prem) return;
@@ -1093,12 +1093,12 @@ function maybeRenderDisagreement() {
 
     if (directDisagreements === 0) {
         note =
-            '✅ Same eligible episodes-ல் Spot Direction மற்றும் Premium-க்கு ' +
+            '✅ Same actionable episodes-ல் Spot Direction மற்றும் Premium-க்கு ' +
             'direct directional disagreement இல்லை. ' +
             'Spot correct → Premium wrong: 0; Spot wrong → Premium correct: 0.';
     } else {
         note =
-            '⚠️ Same eligible episodes-ல் direct disagreement: ' +
+            '⚠️ Same actionable episodes-ல் direct disagreement: ' +
             directDisagreements +
             '. Spot correct → Premium wrong: ' +
             spotCorrectPremiumWrong +
