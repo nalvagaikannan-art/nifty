@@ -136,7 +136,8 @@ async def calls_snapshot(
         for row in selected:
             evidence = row.evidence if isinstance(row.evidence, dict) else {}
             data_quality = row.data_quality if isinstance(row.data_quality, dict) else {}
-            age_seconds = max(0, int((now - _utc(row.timestamp)).total_seconds()))
+            age_delta_seconds = (now - _utc(row.timestamp)).total_seconds()
+            age_seconds = max(0, int(age_delta_seconds))
             fresh_entry_allowed = (
                 evidence.get("fresh_entry_allowed") is True
                 and evidence.get("candidate_contract_available") is True
@@ -150,7 +151,7 @@ async def calls_snapshot(
                 )
                 and row.lifecycle == "CONFIRMED"
                 and row.risk_status == "APPROVED"
-                and age_seconds <= 300
+                and 0 <= age_delta_seconds <= 300
                 and data_quality.get("market_open") is True
                 and data_quality.get("spot_stale") is not True
                 and row.opportunity_action in ("BUY CE", "BUY PE")
