@@ -9,7 +9,7 @@ from app.config import settings
 from app.database import engine, Base
 from app.db_lifecycle import initialize_database_schema
 import app.models  # noqa: F401 ? register ORM tables before create_all
-from app.api.routes import dashboard, market, options, analysis, angel, positions, strategy, market_intel, accuracy
+from app.api.routes import dashboard, market, options, analysis, angel, positions, strategy, market_intel, accuracy, calls
 from app.api.routes import pro as pro_routes  # NIFTY-PRO
 from app.api.routes import mcx as mcx_routes  # Unified MCX workspace API
 import app.services.iv_history  # noqa: F401 — registers pro_iv_history table
@@ -341,6 +341,7 @@ app.include_router(strategy.router,        prefix="/api/strategy",   tags=["Stra
 app.include_router(market_intel.router,    prefix="/api/market-intel", tags=["Market Intelligence"])
 app.include_router(paper_trade_routes.router, prefix="/api/paper-trade", tags=["Paper Trading"])
 app.include_router(accuracy.router,        prefix="/api/accuracy",   tags=["Accuracy"])
+app.include_router(calls.router, prefix="/api/calls", tags=["Calls"])
 app.include_router(pro_routes.router,      prefix="/api/pro",        tags=["Pro (sell signals / orders)"])
 app.include_router(mcx_routes.router,      prefix="/api/mcx",        tags=["MCX Market Analysis"])
 
@@ -415,6 +416,11 @@ async def positions_page(request: Request):
 @app.get("/call-tracker")
 async def call_tracker_page(request: Request):
     return templates.TemplateResponse("call-tracker.html", {"request": request})
+
+
+@app.get("/calls")
+async def calls_page(request: Request):
+    return templates.TemplateResponse("calls.html", {"request": request})
 
 
 # NIFTY-PRO page
