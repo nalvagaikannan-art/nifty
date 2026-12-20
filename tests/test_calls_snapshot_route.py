@@ -160,6 +160,7 @@ async def test_calls_snapshot_allows_only_fully_valid_entry(monkeypatch):
     {"lifecycle": "WATCH"},
     {"risk_status": "UNASSESSED"},
     {"timestamp": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=10)},
+    {"timestamp": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=1)},
 ])
 @pytest.mark.asyncio
 async def test_calls_snapshot_never_upgrades_invalid_entry(monkeypatch, overrides):
