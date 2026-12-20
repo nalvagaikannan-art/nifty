@@ -1,3 +1,4 @@
+from pathlib import Path
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
@@ -326,8 +327,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": "An unexpected error occurred."})
 
 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
-templates = Jinja2Templates(directory="app/templates")
+APP_DIR = Path(__file__).resolve().parent
+app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 # Routes
 app.include_router(dashboard.router,       prefix="/api/dashboard",  tags=["Dashboard"])
@@ -355,7 +357,7 @@ async def healthz():
 @app.get("/sw.js")
 async def service_worker():
     from fastapi.responses import FileResponse
-    return FileResponse("app/static/sw.js", media_type="application/javascript")
+    return FileResponse(str(APP_DIR / "static" / "sw.js"), media_type="application/javascript")
 
 
 @app.get("/")

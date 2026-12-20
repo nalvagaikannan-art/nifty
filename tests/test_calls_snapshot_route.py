@@ -82,9 +82,10 @@ def make_row(**overrides):
 
 
 async def fetch_snapshot(monkeypatch, row):
+    rows = row if isinstance(row, list) else ([row] if row else [])
     monkeypatch.setattr(
         calls_routes, "AsyncSessionLocal",
-        lambda: FakeSession([row] if row else [])
+        lambda: FakeSession(rows)
     )
     app = FastAPI()
     app.include_router(calls_routes.router, prefix="/api/calls")
@@ -194,3 +195,23 @@ def test_calls_snapshot_requires_basic_auth(monkeypatch):
         )
         assert allowed.status_code == 200
         assert allowed.json()["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_calls_snapshot_selects_latest_observation_for_symbol(monkeypatch):
+    older = make_row(
+        id=1,
+        timestamp=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=2),
+    )
+    newer = make_row(
+        id=2,
+        timestamp=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1),
+        quality_score=95,
+    )
+
+    response = await fetch_snapshot(monkeypatch, [newer, older])
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["count"] == 1
+    assert data["opportunities"][0]["quality_score"] == 95
