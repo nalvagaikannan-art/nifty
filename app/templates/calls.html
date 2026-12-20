@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+.calls-wrap{max-width:1400px;margin:auto;padding:18px}
+.calls-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.calls-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:18px}
+.call-card{border:1px solid var(--border-color,#444);border-radius:12px;padding:16px;background:var(--card-bg,rgba(128,128,128,.08))}
+.call-top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.call-state{font-weight:700;padding:5px 9px;border-radius:7px;background:rgba(128,128,128,.18)}
+.call-meta{font-size:13px;opacity:.8;margin-top:8px}
+.call-levels{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.call-level{padding:8px;border-radius:8px;background:rgba(128,128,128,.12);font-size:13px}
+.call-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.call-actions button{padding:7px 12px;border-radius:7px;cursor:pointer}
+.call-details{margin-top:12px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.calls-muted{opacity:.7;font-size:13px}
+#calls-status{margin-top:10px}
+.calls-demo-banner{margin:14px 0;padding:14px;border:2px solid #d97706;border-radius:10px;background:rgba(217,119,6,.16);font-weight:800;font-size:18px;text-align:center;color:#f59e0b}
+</style>
+<div class="calls-wrap">
+  <div class="calls-head">
+    <div>
+      <h2>📞 Calls — Opportunity Monitor</h2>
+      <div class="calls-muted">Read-only analysis · Paper-only · No broker orders</div>
+    </div>
+    <button type="button" id="calls-refresh">↻ Refresh</button>
+  </div>
+  <div id="calls-demo-banner" class="calls-demo-banner" hidden>DEMO DATA — SAMPLE ONLY · NOT LIVE MARKET DATA</div>
+  <div id="calls-status" class="calls-muted">Loading snapshot…</div>
+  <div id="calls-grid" class="calls-grid"></div>
+  <p class="calls-muted">Win probability: Not calibrated. Quality score is not a win percentage. Historical outcomes are hypothetical quote-based research, not executed trades.</p>
+</div>
+<script>
+(() => {
+  const grid = document.getElementById("calls-grid");
+  const status = document.getElementById("calls-status");
+  const demo = new URLSearchParams(location.search).get("demo") === "1";
+  const demoRows = [{
+    id:"demo-1",symbol:"NIFTY",exchange:"NSE",segment:"INDEX_OPTIONS",
+    action:"BUY CE",direction:"BULLISH",lifecycle:"WATCH",risk_status:"UNASSESSED",
+    risk_reason:"Demo only — entry authority not approved.",
+    timestamp:new Date().toISOString(),age_seconds:0,
+    fresh_entry_allowed:false,win_probability:null,quality_score:null,
+    confidence:null,evidence:{},data_quality:{},outcomes:[]
+  }];
+  function classify(row) {
+    const age = row.age_seconds;
+    if (!Number.isFinite(age) || age < 0 || age > 300) {
+      return "INSUFFICIENT_DATA";
+    }
+    const lifecycle = String(row.lifecycle || "").toUpperCase();
+    if (lifecycle.startsWith("HOLD")) return "HOLD";
+    if (lifecycle.startsWith("WATCH")) return "WAIT";
+    if (row.risk_status !== "APPROVED") return "NO_TRADE";
+
+    const quality = row.data_quality || {};
+    const confirmedPaperReview =
+      lifecycle === "CONFIRMED" &&
+      row.fresh_entry_allowed === true &&
+      quality.market_open === true &&
+      quality.spot_stale !== true &&
+      ["BUY CE", "BUY PE"].includes(row.action);
+
+    return confirmedPaperReview
+      ? "CONFIRMED — PAPER REVIEW ONLY"
+      : "WAIT";
+  }
+  function esc(value) {
+    return String(value ?? "—").replace(/[&<>"']/g, c => ({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    })[c]);
+  }
+  function render(rows) {
+    grid.innerHTML = "";
+    if (!rows.length) {
+      grid.textContent = "இந்த காலப்பகுதியில் opportunity records இல்லை.";
+      return;
+    }
+    rows.forEach(row => {
+      const state = classify(row);
+      const segment = String(row.segment || "UNKNOWN");
+      const card = document.createElement("article");
+      card.className = "call-card";
+      const contract = row.evidence?.candidate_contract;
+      const contractText = contract && typeof contract === "object"
+        ? [contract.tradingsymbol, contract.expiry, contract.strike, contract.type]
+            .filter(Boolean).join(" · ")
+        : "Contract விவரம் கிடைக்கவில்லை";
+      const sellPeNote = row.action === "SELL PE"
+        ? '<p class="calls-muted"><strong>Bullish view · Option-selling risk.</strong> '
+          + 'Premium receipt does not remove downside or loss risk.</p>'
+        : "";
+      const levels = `<div class="call-levels">
+        <div class="call-level">Option Premium Entry<br>Not captured</div>
+        <div class="call-level">Option Premium SL<br>Not captured</div>
+        <div class="call-level">Option Premium Target<br>Not captured</div>
+      </div>
+      <p class="calls-muted">Contract: ${esc(contractText)}</p>
+      <p class="calls-muted">Underlying spot levels மற்றும் option premium levels வேறுபட்டவை. Premium levels Ledger-ல் capture செய்யப்படவில்லை.</p>`;
+      card.innerHTML = `
+        <div class="call-top"><strong>${esc(row.symbol)}</strong><span class="call-state">${esc(segment)}</span></div>
+        <p><strong>${esc(state)}</strong> · ${esc(row.action)}</p>
+        ${levels}
+        ${sellPeNote}
+        <div class="call-meta">Win probability: Not calibrated</div>
+        <div class="call-meta">Risk: ${esc(row.risk_status)} · Age: ${esc(row.age_seconds)} sec</div>
+        <div class="call-meta">Updated: ${esc(row.timestamp)}</div>
+        <div class="call-actions"><button type="button" class="details-btn">View details</button></div>
+        <div class="call-details" hidden></div>`;
+      const button = card.querySelector(".details-btn");
+      const details = card.querySelector(".call-details");
+      button.addEventListener("click", () => {
+        details.hidden = !details.hidden;
+        details.textContent = details.hidden ? "" : JSON.stringify({
+          direction:row.direction,lifecycle:row.lifecycle,
+          risk_reason:row.risk_reason,evidence:row.evidence,
+          data_quality:row.data_quality,outcomes:row.outcomes,
+          win_probability:"Not calibrated"
+        }, null, 2);
+      });
+      grid.appendChild(card);
+    });
+  }
+  const demoBanner = document.getElementById("calls-demo-banner");
+  let refreshInFlight = false;
+  let refreshTimer = null;
+  let retryDelayMs = 60000;
+  const MAX_RETRY_MS = 300000;
+
+  function scheduleRefresh(delayMs) {
+    if (demo || document.visibilityState !== "visible" || refreshInFlight) return;
+    if (refreshTimer !== null) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      refresh();
+    }, delayMs);
+  }
+
+  async function refresh() {
+    if (demo) {
+      demoBanner.hidden = false;
+      status.textContent = "DEMO MODE — sample data only; no live API request.";
+      render(demoRows);
+      return;
+    }
+    if (document.visibilityState !== "visible" || refreshInFlight) return;
+
+    refreshInFlight = true;
+    let failed = false;
+    status.textContent = "Loading read-only snapshot…";
+    try {
+      const response = await fetch("/api/calls/snapshot?hours=24&limit=500",
+        {credentials:"same-origin",cache:"no-store"});
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      render(data.opportunities || []);
+      status.textContent = `Loaded ${data.count} latest opportunity observations.`;
+      retryDelayMs = 60000;
+    } catch (error) {
+      failed = true;
+      status.textContent = "Snapshot unavailable: " + error.message;
+    } finally {
+      refreshInFlight = false;
+      if (document.visibilityState === "visible" && !demo) {
+        const waitMs = failed ? retryDelayMs : 60000;
+        scheduleRefresh(waitMs);
+        if (failed) retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_MS);
+      }
+    }
+  }
+
+  document.getElementById("calls-refresh").addEventListener("click", () => {
+    if (refreshTimer !== null) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    refresh();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+    } else if (!demo) {
+      refresh();
+    }
+  });
+
+  demoBanner.hidden = !demo;
+  refresh();
+})();
+</script>
+{% endblock %}

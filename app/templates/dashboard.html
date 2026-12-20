@@ -2932,7 +2932,7 @@ function ltRenderReasons(d){
   var el = document.getElementById('lt-reasons');
   if(!el) return;
 
-  // A non-actionable/blocked snapshot must not display directional reasons as a fresh signal.
+  // A blocked snapshot must not display directional reasons as a fresh signal.
   // BLOCKED_DIRECTIONAL_REASONS_GUARD_V18_14_7_26_13
   var effectiveAction = ltEffectiveStrategy(d);
   var entryGate = d.entry_gate || d.v3_gate || {};
@@ -3672,7 +3672,7 @@ function ltLoadDailyClosingReport(){
 
         metric('Study days', study.market_days == null ? '--' : String(study.market_days));
         metric('Closing coverage', closing.coverage_pct == null ? '--' : closing.coverage_pct + '%');
-        metric('Actionable episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
+        metric('eligible episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
         metric('Matured / Pending', (ledger.matured_rows == null ? '--' : ledger.matured_rows) + ' / ' + (ledger.pending_rows == null ? '--' : ledger.pending_rows));
         metric('Spot direction accuracy', grading.accuracy_pct == null ? 'N/A' : grading.accuracy_pct + '%');
         grid.appendChild(card);
