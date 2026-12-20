@@ -101,7 +101,7 @@ async def calls_snapshot(
             for row in rows:
                 key = (row.exchange, row.segment, row.symbol)
                 latest = latest_by_symbol.get(key)
-                if latest is None or _utc(row.timestamp) > _utc(latest.timestamp):
+                if latest is None or _utc(row.timestamp) > _utc(latest):
                     latest_by_symbol[key] = row.timestamp
 
             selected = [
