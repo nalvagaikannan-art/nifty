@@ -2904,7 +2904,7 @@ function ltRenderCompare(d){
     var ceBias = document.getElementById('cmp-ce-bias');
     ceBias.textContent = ceBuy ? 'BUY BIAS' : ceSell ? 'SELL BIAS' : 'AVOID';
     ceBias.className = 'lt-comp-bias ' + (ceBuy ? 'buy' : ceSell ? 'sell' : 'avoid');
-    document.getElementById('cmp-ce-conf').textContent = 'Signal strength ' + bull + ' / 100';
+    document.getElementById('cmp-ce-conf').textContent = 'Confidence ' + bull + '%';
     document.getElementById('cmp-ce-tgt').textContent =
       ce.t1 ? 'Target ' + rupee + fmtN(ce.t1, 1) : '';
   }
@@ -2922,7 +2922,7 @@ function ltRenderCompare(d){
     var peBias = document.getElementById('cmp-pe-bias');
     peBias.textContent = peBuy ? 'BUY BIAS' : peSell ? 'SELL BIAS' : 'AVOID';
     peBias.className = 'lt-comp-bias ' + (peBuy ? 'buy' : peSell ? 'sell' : 'avoid');
-    document.getElementById('cmp-pe-conf').textContent = 'Signal strength ' + bear + ' / 100';
+    document.getElementById('cmp-pe-conf').textContent = 'Confidence ' + bear + '%';
     document.getElementById('cmp-pe-tgt').textContent =
       pe.t1 ? 'Target ' + rupee + fmtN(pe.t1, 1) : '';
   }
@@ -2932,7 +2932,7 @@ function ltRenderReasons(d){
   var el = document.getElementById('lt-reasons');
   if(!el) return;
 
-  // A blocked snapshot must not display directional reasons as a fresh signal.
+  // A non-actionable/blocked snapshot must not display directional reasons as a fresh signal.
   // BLOCKED_DIRECTIONAL_REASONS_GUARD_V18_14_7_26_13
   var effectiveAction = ltEffectiveStrategy(d);
   var entryGate = d.entry_gate || d.v3_gate || {};
@@ -3672,7 +3672,7 @@ function ltLoadDailyClosingReport(){
 
         metric('Study days', study.market_days == null ? '--' : String(study.market_days));
         metric('Closing coverage', closing.coverage_pct == null ? '--' : closing.coverage_pct + '%');
-        metric('eligible episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
+        metric('Actionable episodes', ledger.actionable_episodes == null ? '--' : String(ledger.actionable_episodes));
         metric('Matured / Pending', (ledger.matured_rows == null ? '--' : ledger.matured_rows) + ' / ' + (ledger.pending_rows == null ? '--' : ledger.pending_rows));
         metric('Spot direction accuracy', grading.accuracy_pct == null ? 'N/A' : grading.accuracy_pct + '%');
         grid.appendChild(card);
