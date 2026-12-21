@@ -75,6 +75,22 @@ def _signal_action_for_entry(best: str, lifecycle_state: str,
     return str(best or "WAIT").upper() if fresh_entry_allowed else "WAIT"
 
 
+def _candidate_price_levels(candidate_action, preferred_side, price_levels):
+    """Return spot levels only when the BUY action matches the overview direction."""
+    if not isinstance(price_levels, dict):
+        return None
+
+    action = str(candidate_action or "").strip().upper()
+    side = str(preferred_side or "").strip().upper()
+
+    if (action == "BUY CE" and side == "CALL") or (
+        action == "BUY PE" and side == "PUT"
+    ):
+        return price_levels
+
+    return None
+
+
 def _forward_paper_capture_eligible(
     *,
     action,
@@ -1748,6 +1764,11 @@ async def strike_recommendation(
                 "regime": regime,
                 "v3_gate": v3_gate,
                 "market_snapshot_timestamp": market_data.get("timestamp"),
+                "price_levels": _candidate_price_levels(
+                    _candidate_action,
+                    _overview_preferred_side,
+                    _overview_price_levels,
+                ),
             },
             invalidation={
                 "entry_risk_reason": _candidate_risk_reason,

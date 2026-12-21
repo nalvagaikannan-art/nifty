@@ -1,4 +1,5 @@
 from app.api.routes.strategy import (
+    _candidate_price_levels,
     _score_candidates,
     _time_filter,
     _v3_entry_gate,
@@ -200,12 +201,18 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
 
     monkeypatch.setattr(strategy, "record_opportunity", fake_record_opportunity)
 
+    overview_fixture = {
+        "preferred_side": "NONE",
+        "strategy": "WAIT",
+        "price_levels": None,
+    }
+
     class FakeAnalyzer:
         async def get_full_market_overview(self, symbol, expiry=None, cache_bust=""):
             return {
                 "symbol": symbol,
                 "decision": {
-                    "preferred_side": "NONE",
+                    "preferred_side": overview_fixture["preferred_side"],
                     "raw_preferred_side": "NONE",
                     "margin": 0,
                     "confidence": 50,
@@ -213,7 +220,8 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
                     "bull_score": 10,
                     "bear_score": 10,
                     "market_bias": "Sideways",
-                    "strategy": "WAIT",
+                    "strategy": overview_fixture["strategy"],
+                    "price_levels": overview_fixture["price_levels"],
                     "risk": "Medium",
                     "hard_gated": False,
                     "market_regime_no_trade": False,
@@ -240,7 +248,7 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
                 signal_confirmations=0,
                 signal_reversal_confirmations=0,
                 signal_active_side="NONE",
-                preferred_side="NONE",
+                preferred_side=decision.get("preferred_side", "NONE"),
             ),
             {
                 "active_side": "NONE",
@@ -534,6 +542,18 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     # PHASE2_FORWARD_PAPER_CAPTURE_CONFIRMED_ROUTE_REGRESSION
     # Drive the same mocked route through a genuine confirmed fresh-entry
     # path and verify the versioned evidence payload sent to the ledger.
+    overview_fixture.update({
+        "preferred_side": "CALL",
+        "strategy": "Directional Call Bias",
+        "price_levels": {
+            "entry_zone": {"low": 99.0, "high": 101.0},
+            "target_1": 102.0,
+            "target_2": 104.0,
+            "stop_loss": 98.0,
+            "invalidation_level": 98.5,
+            "basis": "regression test",
+        },
+    })
     final_action_result.update({
         "best_strategy": "BUY CE",
         "best_score": 75,
@@ -568,6 +588,9 @@ def test_strategy_route_persists_symbol_in_lifecycle_state(monkeypatch):
     }
     assert third_by_action["BUY CE"]["evidence"]["risk_assessed_action"] == "BUY CE"
     assert third_by_action["BUY CE"]["evidence"]["fresh_entry_allowed"] is True
+    assert third_by_action["BUY CE"]["evidence"]["price_levels"] == overview_fixture["price_levels"]
+    for action in ("BUY PE", "SELL CE", "SELL PE", "WAIT"):
+        assert third_by_action[action]["evidence"].get("price_levels") is None
     assert third_by_action["WAIT"]["risk_status"] == "NOT_APPLICABLE"
 
     for action in ("BUY CE", "SELL CE"):
@@ -1251,3 +1274,26 @@ def test_pick_strikes_carries_source_chain_symbol_into_contract(monkeypatch):
     assert picks[0]["symbol"] == "BANKNIFTY"
     assert picks[0]["type"] == "CE"
     assert picks[0]["expiry"] == "15DEC2026"
+
+def test_candidate_price_levels_require_matching_buy_direction():
+    levels = {
+        "entry_zone": {"low": 99.0, "high": 101.0},
+        "target_1": 102.0,
+        "target_2": 104.0,
+        "stop_loss": 98.0,
+        "invalidation_level": 98.5,
+    }
+
+    assert _candidate_price_levels("BUY CE", "CALL", levels) == levels
+    assert _candidate_price_levels("BUY PE", "PUT", levels) == levels
+
+    for action, side in (
+        ("BUY CE", "PUT"),
+        ("BUY PE", "CALL"),
+        ("SELL CE", "CALL"),
+        ("SELL PE", "PUT"),
+        ("WAIT", "NONE"),
+    ):
+        assert _candidate_price_levels(action, side, levels) is None
+
+    assert _candidate_price_levels("BUY CE", "CALL", None) is None
