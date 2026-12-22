@@ -2194,6 +2194,7 @@ class DataFetcher:
         cache_key = (
             normalized_symbol,
             int(days),
+            int(expected_bars),
             now_ist.date().isoformat(),
         )
         now_mono = time.monotonic()
