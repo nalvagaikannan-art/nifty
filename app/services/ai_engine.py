@@ -203,9 +203,13 @@ class AIEngine:
                 )
                 real_tf_sources = ("angel_one_intraday", "zerodha_intraday")
                 tf_source = next(
-                    (multi_tf.get(label, {}).get("data_source")
-                     for label in ("5min", "15min", "1hr")
-                     if multi_tf.get(label, {}).get("data_source") in real_tf_sources),
+                    (
+                        frame.get("data_source")
+                        for label in ("5min", "15min", "1hr")
+                        for frame in (multi_tf.get(label),)
+                        if isinstance(frame, dict)
+                        and frame.get("data_source") in real_tf_sources
+                    ),
                     None,
                 )
                 parsed["timeframe_data_source"] = tf_source or "unavailable"
