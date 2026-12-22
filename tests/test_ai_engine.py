@@ -265,44 +265,44 @@ def test_prompt_requires_risk_first_conditional_scenarios_and_invalidation():
         (
             "Low", "Medium",
             {
-                "5min": {"trend": "bullish"},
-                "15min": {"trend": "bullish"},
-                "1hr": {"trend": "bullish"},
+                "5min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "1hr": {"trend": "bullish", "data_source": "angel_one_intraday"},
             },
             "Medium",
         ),
         (
             "High", "Medium",
             {
-                "5min": {"trend": "bullish"},
-                "15min": {"trend": "bullish"},
-                "1hr": {"trend": "bullish"},
+                "5min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "1hr": {"trend": "bullish", "data_source": "angel_one_intraday"},
             },
             "High",
         ),
         (
             "Low", "High",
             {
-                "5min": {"trend": "sideways"},
-                "15min": {"trend": "sideways"},
-                "1hr": {"trend": "sideways"},
+                "5min": {"trend": "sideways", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "sideways", "data_source": "angel_one_intraday"},
+                "1hr": {"trend": "sideways", "data_source": "angel_one_intraday"},
             },
             "High",
         ),
         (
             "Low", "Low",
             {
-                "5min": {"trend": "bullish"},
-                "15min": {"trend": "bearish"},
-                "1hr": {"trend": "bullish"},
+                "5min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "bearish", "data_source": "angel_one_intraday"},
+                "1hr": {"trend": "bullish", "data_source": "angel_one_intraday"},
             },
             "High",
         ),
         (
             "Low", "Low",
             {
-                "5min": {"trend": "bullish"},
-                "15min": {"trend": "bullish"},
+                "5min": {"trend": "bullish", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "bullish", "data_source": "angel_one_intraday"},
             },
             "High",
         ),
@@ -310,9 +310,9 @@ def test_prompt_requires_risk_first_conditional_scenarios_and_invalidation():
         (
             "Low", "Low",
             {
-                "5min": {"trend": "sideways"},
-                "15min": {"trend": "sideways"},
-                "1hr": {"trend": "sideways"},
+                "5min": {"trend": "sideways", "data_source": "angel_one_intraday"},
+                "15min": {"trend": "sideways", "data_source": "angel_one_intraday"},
+                "1hr": {"trend": "sideways", "data_source": "angel_one_intraday"},
             },
             "Low",
         ),
