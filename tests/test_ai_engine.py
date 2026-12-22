@@ -316,6 +316,15 @@ def test_prompt_requires_risk_first_conditional_scenarios_and_invalidation():
             },
             "Low",
         ),
+        (
+            "Low", "Low",
+            {
+                "5min": {"trend": "bullish", "data_source": "synthetic"},
+                "15min": {"trend": "bullish", "data_source": "synthetic"},
+                "1hr": {"trend": "bullish", "data_source": "synthetic"},
+            },
+            "High",
+        ),
     ],
 )
 def test_ai_risk_never_falls_below_rule_or_timeframe_safety_floor(
