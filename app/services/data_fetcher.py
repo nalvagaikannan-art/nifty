@@ -699,7 +699,8 @@ class DataFetcher:
     # same broker request for every background overview.
     _DAILY_FUTURES_VOLUME_PROXY_CACHE: Dict[tuple, tuple] = {}
     _DAILY_FUTURES_VOLUME_PROXY_TASKS: Dict[tuple, asyncio.Task] = {}
-    _DAILY_FUTURES_VOLUME_PROXY_SUCCESS_TTL = 1800.0
+    _DAILY_FUTURES_VOLUME_PROXY_MARKET_TTL = 300.0
+    _DAILY_FUTURES_VOLUME_PROXY_OFF_SESSION_TTL = 1800.0
     _DAILY_FUTURES_VOLUME_PROXY_FAILURE_TTL = 60.0
 
     # ── Public API ─────────────────────────────────────────────────────────
@@ -2157,7 +2158,11 @@ class DataFetcher:
                     and len(volumes) == expected_bars
                 ):
                     cached_value = tuple(volumes)
-                    ttl = self._DAILY_FUTURES_VOLUME_PROXY_SUCCESS_TTL
+                    ttl = (
+                        self._DAILY_FUTURES_VOLUME_PROXY_MARKET_TTL
+                        if is_market_hours_ist()
+                        else self._DAILY_FUTURES_VOLUME_PROXY_OFF_SESSION_TTL
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as e:
