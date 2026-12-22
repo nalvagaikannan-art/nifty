@@ -693,6 +693,16 @@ class DataFetcher:
     _FUTURES_VOLUME_LAST_SCHEDULED_TS: Dict[tuple, float] = {}
     _FUTURES_VOLUME_MIN_SESSION_COVERAGE = 0.90
 
+    # DAILY_FUTURES_VOLUME_ENRICHMENT_CACHE_20261222
+    # The optional daily volume-proxy path is outside the historical OHLC
+    # cache. Share it across DataFetcher instances and avoid repeating the
+    # same broker request for every background overview.
+    _DAILY_FUTURES_VOLUME_PROXY_CACHE: Dict[tuple, tuple] = {}
+    _DAILY_FUTURES_VOLUME_PROXY_TASKS: Dict[tuple, asyncio.Task] = {}
+    _DAILY_FUTURES_VOLUME_PROXY_MARKET_TTL = 300.0
+    _DAILY_FUTURES_VOLUME_PROXY_OFF_SESSION_TTL = 1800.0
+    _DAILY_FUTURES_VOLUME_PROXY_FAILURE_TTL = 60.0
+
     # ── Public API ─────────────────────────────────────────────────────────
 
     # SAFETY FIX 2026-09-11:
@@ -2113,6 +2123,105 @@ class DataFetcher:
             "volumes": [],
         }
 
+    async def _load_daily_futures_volume_proxy(
+        self,
+        cache_key: tuple,
+        symbol: str,
+        days: int,
+        expected_bars: int,
+        now_ist,
+    ) -> Optional[List[int]]:
+        """Fetch and cache one background-only daily futures-volume enrichment."""
+        from_date = (now_ist - timedelta(days=days)).strftime("%Y-%m-%d 09:15")
+        to_date = now_ist.strftime("%Y-%m-%d %H:%M")
+        cached_value = None
+        ttl = self._DAILY_FUTURES_VOLUME_PROXY_FAILURE_TTL
+
+        try:
+            from app.services.angel_one import angel_session
+
+            if angel_session.is_configured:
+                candles = await angel_session.get_futures_candle_data(
+                    symbol,
+                    interval="ONE_DAY",
+                    from_date=from_date,
+                    to_date=to_date,
+                )
+                volumes = [
+                    safe_int(c.get("volume", 0))
+                    for c in candles
+                    if isinstance(c, dict) and c.get("close")
+                ]
+                if (
+                    volumes
+                    and any(volumes)
+                    and len(volumes) == expected_bars
+                ):
+                    cached_value = tuple(volumes)
+                    ttl = (
+                        self._DAILY_FUTURES_VOLUME_PROXY_MARKET_TTL
+                        if is_market_hours_ist()
+                        else self._DAILY_FUTURES_VOLUME_PROXY_OFF_SESSION_TTL
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(
+                "Daily futures volume proxy unavailable for %s: %s",
+                symbol,
+                e,
+            )
+        finally:
+            self._DAILY_FUTURES_VOLUME_PROXY_CACHE[cache_key] = (
+                time.monotonic() + ttl,
+                cached_value,
+            )
+            current_task = asyncio.current_task()
+            if self._DAILY_FUTURES_VOLUME_PROXY_TASKS.get(cache_key) is current_task:
+                self._DAILY_FUTURES_VOLUME_PROXY_TASKS.pop(cache_key, None)
+
+        return list(cached_value) if cached_value is not None else None
+
+    async def _get_daily_futures_volume_proxy(
+        self,
+        symbol: str,
+        days: int,
+        expected_bars: int,
+    ) -> Optional[List[int]]:
+        """Return a copy of the cached daily proxy, single-flighting misses."""
+        normalized_symbol = str(symbol).upper().strip()
+        now_ist = current_ist()
+        cache_key = (
+            normalized_symbol,
+            int(days),
+            int(expected_bars),
+            now_ist.date().isoformat(),
+        )
+        now_mono = time.monotonic()
+        cached_entry = self._DAILY_FUTURES_VOLUME_PROXY_CACHE.get(cache_key)
+
+        if cached_entry is not None:
+            expires_at, cached_value = cached_entry
+            if now_mono < expires_at:
+                return list(cached_value) if cached_value is not None else None
+            self._DAILY_FUTURES_VOLUME_PROXY_CACHE.pop(cache_key, None)
+
+        task = self._DAILY_FUTURES_VOLUME_PROXY_TASKS.get(cache_key)
+        if task is None or task.done():
+            task = asyncio.create_task(
+                self._load_daily_futures_volume_proxy(
+                    cache_key,
+                    normalized_symbol,
+                    int(days),
+                    int(expected_bars),
+                    now_ist,
+                )
+            )
+            self._DAILY_FUTURES_VOLUME_PROXY_TASKS[cache_key] = task
+
+        result = await asyncio.shield(task)
+        return list(result) if result is not None else None
+
     async def get_historical_prices(
         self,
         symbol: str,
@@ -2153,26 +2262,11 @@ class DataFetcher:
             if not angel_session.is_configured:
                 return result
 
-            from_date = (
-                current_ist() - timedelta(days=days)
-            ).strftime("%Y-%m-%d 09:15")
-
-            to_date = current_ist().strftime(
-                "%Y-%m-%d %H:%M"
-            )
-
-            fut_candles = await angel_session.get_futures_candle_data(
+            fut_volumes = await self._get_daily_futures_volume_proxy(
                 symbol,
-                interval="ONE_DAY",
-                from_date=from_date,
-                to_date=to_date,
+                days,
+                len(closes),
             )
-
-            fut_volumes = [
-                safe_int(c.get("volume", 0))
-                for c in fut_candles
-                if c.get("close")
-            ]
 
             if (
                 fut_volumes

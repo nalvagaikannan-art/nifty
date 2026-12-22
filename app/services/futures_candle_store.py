@@ -27,12 +27,21 @@ from app.utils.market_session import (
 logger = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 SUPPORTED_INDEX_FUTURES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
-POLL_INTERVAL_SECONDS = 60
-FETCH_LOOKBACK_MINUTES = 5
+POLL_INTERVAL_SECONDS = 180
+FETCH_LOOKBACK_MINUTES = 10
 VWAP_START = clock_time(15, 15)
 VWAP_END = clock_time(15, 45)
 VWAP_EXPECTED_BARS = 30
 VWAP_MIN_COVERAGE = 0.90
+
+
+def _is_angel_rate_limit_error(exc):
+    """Recognize Angel One's documented rate-limit response variants."""
+    message = str(exc).casefold()
+    return any(
+        marker in message
+        for marker in ("ab1021", "too many requests", "rate limit")
+    )
 
 
 def _daily_futures_vwap_window(session_date, symbol, expiry):
@@ -274,8 +283,18 @@ async def run_periodic_futures_candle_collection():
                             logger.debug("Futures candle capture %s: %s", symbol, result.get("status"))
                     except asyncio.CancelledError:
                         raise
-                    except Exception:
-                        logger.exception("Futures candle capture failed for %s", symbol)
+                    except Exception as exc:
+                        if _is_angel_rate_limit_error(exc):
+                            logger.warning(
+                                "Futures candle capture rate-limited for %s: %s",
+                                symbol,
+                                exc,
+                            )
+                        else:
+                            logger.exception(
+                                "Futures candle capture failed for %s",
+                                symbol,
+                            )
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             logger.info("Futures candle collector stopped")
