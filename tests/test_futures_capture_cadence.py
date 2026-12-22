@@ -11,6 +11,7 @@ def test_futures_capture_lookback_covers_two_poll_intervals():
     assert store.POLL_INTERVAL_SECONDS == 180
     assert store.FETCH_LOOKBACK_MINUTES == 10
     assert store.FETCH_LOOKBACK_MINUTES * 60 >= 2 * store.POLL_INTERVAL_SECONDS
+    assert store.VWAP_MIN_COVERAGE == 0.90
 
 
 @pytest.mark.parametrize(
