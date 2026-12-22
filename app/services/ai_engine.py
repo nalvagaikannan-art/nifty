@@ -186,8 +186,12 @@ class AIEngine:
                     multi_tf = {}
                 parsed["timeframe_trend"] = {
                     label: (
-                        multi_tf.get(label, {}).get("trend", "unavailable")
+                        multi_tf[label].get("trend", "unavailable")
                         if isinstance(multi_tf.get(label), dict)
+                        and multi_tf[label].get("data_source") in {
+                            "angel_one_intraday",
+                            "zerodha_intraday",
+                        }
                         else "unavailable"
                     )
                     for label in ("5min", "15min", "1hr")
@@ -310,6 +314,10 @@ class AIEngine:
             trend = (
                 str(frame.get("trend") or "unavailable").strip().lower()
                 if isinstance(frame, dict)
+                and frame.get("data_source") in {
+                    "angel_one_intraday",
+                    "zerodha_intraday",
+                }
                 else "unavailable"
             )
             trends.append(trend)
