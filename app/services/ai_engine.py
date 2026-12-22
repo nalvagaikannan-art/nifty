@@ -186,7 +186,7 @@ class AIEngine:
                     multi_tf = {}
                 parsed["timeframe_trend"] = {
                     label: (
-                        multi_tf[label].get("trend", "unavailable")
+                        multi_tf[label].get("trend") or "unavailable"
                         if isinstance(multi_tf.get(label), dict)
                         and multi_tf[label].get("data_source") in {
                             "angel_one_intraday",
