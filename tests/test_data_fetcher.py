@@ -17,6 +17,7 @@ same method with the same arguments.
 
 Requires: pip install -r requirements.txt -r requirements-dev.txt
 """
+import asyncio
 import time
 import pytest
 from unittest.mock import AsyncMock, patch
@@ -119,6 +120,27 @@ async def test_get_spot_rejects_unsupported_symbol():
     fetcher = DataFetcher()
     with pytest.raises(ValueError):
         await fetcher.get_spot("RANDOMSTOCK")
+
+
+@pytest.mark.asyncio
+async def test_get_spot_and_uncached_share_singleflight():
+    fetcher = DataFetcher()
+    calls = 0
+
+    async def delayed_nse_get(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return NSE_SPOT_RESPONSE
+
+    with patch.object(DataFetcher, "_get", new=AsyncMock(side_effect=delayed_nse_get)):
+        public_result, fallback_result = await asyncio.gather(
+            fetcher.get_spot("NIFTY"),
+            fetcher._get_spot_uncached("NIFTY"),
+        )
+
+    assert calls == 1
+    assert public_result["price"] == fallback_result["price"] == 24650.5
 
 
 @pytest.mark.asyncio

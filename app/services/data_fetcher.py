@@ -2290,13 +2290,13 @@ class DataFetcher:
 
         return result
 
-    @async_cache(ttl=10)
     async def get_spot(self, symbol: str) -> Dict:
-        """Return the cached public spot result."""
+        """Return the shared cached public spot result."""
         return await self._get_spot_uncached(symbol)
 
+    @async_cache(ttl=10)
     async def _get_spot_uncached(self, symbol: str) -> Dict:
-        """Fetch spot through the provider chain without an outer cache hit."""
+        """Fetch spot through the provider chain using the shared 10s cache."""
         # Prefer fresh Angel One WebSocket LTP.
         # If the exchange timestamp is stale/missing, the existing
         # Angel REST -> Zerodha -> NSE fallback chain remains intact.
