@@ -89,7 +89,7 @@ async def test_daily_futures_volume_success_cache_returns_independent_copies(
 
     assert len(calls) == 1
     assert second["volumes"] == [1200, 1400]
-    cache_key = ("BANKNIFTY", 75, calls[0][3][:10])
+    cache_key = ("BANKNIFTY", 75, 2, calls[0][3][:10])
     expires_at, cached_value = DataFetcher._DAILY_FUTURES_VOLUME_PROXY_CACHE[
         cache_key
     ]
@@ -112,7 +112,7 @@ async def test_daily_futures_volume_failure_is_short_cached_then_retried(
         assert second["volumes"] == [0, 0]
         assert len(calls) == 1
 
-        cache_key = ("FINNIFTY", 75, calls[0][3][:10])
+        cache_key = ("FINNIFTY", 75, 2, calls[0][3][:10])
         DataFetcher._DAILY_FUTURES_VOLUME_PROXY_CACHE[cache_key] = (
             time.monotonic() - 1,
             None,
