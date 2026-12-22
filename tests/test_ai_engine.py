@@ -233,3 +233,28 @@ async def test_gemini_json_parse_failure_retries_once(monkeypatch):
     assert result["_provider"] == "gemini"
     assert calls == ["gemini", "gemini"]
     assert recorded == [("gemini", "success", None, 1)]
+
+def test_prompt_requires_risk_first_conditional_scenarios_and_invalidation():
+    engine = AIEngine()
+    prompt = engine._build_prompt(
+        {
+            "symbol": "NIFTY",
+            "spot": {"price": 24000},
+            "support_resistance": {
+                "support": [23900, 23850],
+                "resistance": [24100, 24150],
+            },
+        },
+        {"preferred_side": "CALL", "risk": "Medium"},
+    )
+    low = prompt.lower()
+
+    assert "never state or imply that the market will rise or fall" in low
+    assert "start the reason with the rule-engine risk level and why" in low
+    assert "two conditional scenarios" in low
+    assert "what would invalidate the current bias" in low
+    assert "first 3 key_factors must support" in low
+    assert "last 2 must argue against it" in low
+    assert "set risk to high if timeframes disagree or any timeframe is unavailable" in low
+    assert "never invent a price, indicator, level, or confirmation" in low
+    assert '"reason": "<80-120 words: risk first' in low
