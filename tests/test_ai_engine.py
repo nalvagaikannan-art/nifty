@@ -258,3 +258,69 @@ def test_prompt_requires_risk_first_conditional_scenarios_and_invalidation():
     assert "set risk to high if timeframes disagree or any timeframe is unavailable" in low
     assert "never invent a price, indicator, level, or confirmation" in low
     assert '"reason": "<80-120 words: risk first' in low
+
+@pytest.mark.parametrize(
+    "ai_risk,rule_risk,multi_timeframe,expected",
+    [
+        (
+            "Low", "Medium",
+            {
+                "5min": {"trend": "bullish"},
+                "15min": {"trend": "bullish"},
+                "1hr": {"trend": "bullish"},
+            },
+            "Medium",
+        ),
+        (
+            "High", "Medium",
+            {
+                "5min": {"trend": "bullish"},
+                "15min": {"trend": "bullish"},
+                "1hr": {"trend": "bullish"},
+            },
+            "High",
+        ),
+        (
+            "Low", "High",
+            {
+                "5min": {"trend": "sideways"},
+                "15min": {"trend": "sideways"},
+                "1hr": {"trend": "sideways"},
+            },
+            "High",
+        ),
+        (
+            "Low", "Low",
+            {
+                "5min": {"trend": "bullish"},
+                "15min": {"trend": "bearish"},
+                "1hr": {"trend": "bullish"},
+            },
+            "High",
+        ),
+        (
+            "Low", "Low",
+            {
+                "5min": {"trend": "bullish"},
+                "15min": {"trend": "bullish"},
+            },
+            "High",
+        ),
+        ("Low", "Low", {}, "High"),
+        (
+            "Low", "Low",
+            {
+                "5min": {"trend": "sideways"},
+                "15min": {"trend": "sideways"},
+                "1hr": {"trend": "sideways"},
+            },
+            "Low",
+        ),
+    ],
+)
+def test_ai_risk_never_falls_below_rule_or_timeframe_safety_floor(
+    ai_risk, rule_risk, multi_timeframe, expected
+):
+    assert AIEngine._risk_with_timeframe_floor(
+        ai_risk, rule_risk, multi_timeframe
+    ) == expected
