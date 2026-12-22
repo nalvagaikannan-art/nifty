@@ -179,15 +179,24 @@ class AIEngine:
                 parsed["bearish_probability"] = decision.get("bearish_probability", 50)
                 parsed["preferred_side"] = decision.get("preferred_side", "NONE")
                 parsed["forecast"] = decision.get("forecast", "Neutral")
-                parsed["risk"] = decision.get("risk", parsed.get("risk", "Medium"))
                 parsed["disclaimer"] = "Informational analysis only — not investment advice."
 
                 multi_tf = market_data.get("multi_timeframe", {})
-                if multi_tf:
-                    parsed["timeframe_trend"] = {
-                        label: multi_tf.get(label, {}).get("trend", "unavailable")
-                        for label in ("5min", "15min", "1hr")
-                    }
+                if not isinstance(multi_tf, dict):
+                    multi_tf = {}
+                parsed["timeframe_trend"] = {
+                    label: (
+                        multi_tf.get(label, {}).get("trend", "unavailable")
+                        if isinstance(multi_tf.get(label), dict)
+                        else "unavailable"
+                    )
+                    for label in ("5min", "15min", "1hr")
+                }
+                parsed["risk"] = self._risk_with_timeframe_floor(
+                    parsed.get("risk"),
+                    decision.get("risk", "Medium"),
+                    multi_tf,
+                )
                 real_tf_sources = ("angel_one_intraday", "zerodha_intraday")
                 tf_source = next(
                     (multi_tf.get(label, {}).get("data_source")
@@ -284,6 +293,33 @@ class AIEngine:
             temperature=0.2,
         )
         return r.choices[0].message.content
+
+    @staticmethod
+    def _risk_with_timeframe_floor(ai_risk, rule_risk, multi_timeframe) -> str:
+        """Never understate rule risk; missing or conflicting frames force High."""
+        risk_rank = {"low": 1, "medium": 2, "high": 3}
+        candidates = [
+            str(ai_risk or "Medium").strip().lower(),
+            str(rule_risk or "Medium").strip().lower(),
+        ]
+        highest = max(candidates, key=lambda value: risk_rank.get(value, 2))
+        trends = []
+        frames = multi_timeframe if isinstance(multi_timeframe, dict) else {}
+        for label in ("5min", "15min", "1hr"):
+            frame = frames.get(label)
+            trend = (
+                str(frame.get("trend") or "unavailable").strip().lower()
+                if isinstance(frame, dict)
+                else "unavailable"
+            )
+            trends.append(trend)
+
+        valid_trends = {"bullish", "bearish", "sideways"}
+        if any(trend not in valid_trends for trend in trends):
+            return "High"
+        if len(set(trends)) > 1:
+            return "High"
+        return highest.title() if highest in risk_rank else "Medium"
 
     def _build_prompt(self, md: Dict, decision: Dict) -> str:
         spot   = md.get("spot", {})
