@@ -24,6 +24,8 @@ def _install_daily_proxy_fakes(monkeypatch, candles):
         get_futures_candle_data=fake_get_futures_candle_data,
     )
     monkeypatch.setattr(angel_one_module, "angel_session", fake_session)
+    from app.services import data_fetcher as data_fetcher_module
+    monkeypatch.setattr(data_fetcher_module, "is_market_hours_ist", lambda: True)
 
     async def fake_base(self, symbol, days):
         return {
@@ -91,7 +93,7 @@ async def test_daily_futures_volume_success_cache_returns_independent_copies(
     expires_at, cached_value = DataFetcher._DAILY_FUTURES_VOLUME_PROXY_CACHE[
         cache_key
     ]
-    assert expires_at > time.monotonic()
+    assert time.monotonic() < expires_at <= time.monotonic() + 300.0
     assert cached_value == (1200, 1400)
 
 
