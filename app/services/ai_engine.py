@@ -425,6 +425,14 @@ MARKET DATA (DAILY, from historical closes):
 REAL INTRADAY MULTI-TIMEFRAME DATA (actual candles, not derived from daily close):
 {tf_block}
 
+HONESTY AND RISK RULES (these override the word limits below):
+- Never state or imply that the market WILL rise or fall. Indicators describe what has ALREADY happened; describe scenarios as conditional, not certain.
+- Start the reason with the rule-engine risk level and why; AI risk must never be lower than the rule-engine risk.
+- Give two conditional scenarios using only the Support and Resistance values supplied above: what would support the upside case, what would support the downside case, and what would invalidate the current bias. If levels are missing, say so; never invent a level.
+- The first 3 key_factors must support the stated bias; the last 2 MUST argue against it or identify missing/uncertain data.
+- Set risk to High if timeframes disagree or any timeframe is unavailable.
+- Never invent a price, indicator, level, or confirmation.
+
 YOUR TASK (JSON only, no markdown):
 1. Agree or disagree with rule engine's market bias based on data
 2. EXPLAIN the reason and every key_factors item in natural, complete Tamil using Tamil script. Keep technical terms such as PCR, OI, VWAP, EMA, RSI, MACD, ADX, ATR and VIX in English. Do NOT write Tanglish or Tamil words using English letters. Keep JSON keys, enum values and numeric data unchanged.
@@ -434,7 +442,7 @@ Output EXACTLY this JSON:
 {{
   "market_bias": "<BULLISH|BEARISH|SIDEWAYS>",
   "market_trend": "<bullish|bearish|sideways>",
-  "reason": "<80-120 words explaining WHY market looks this way>",
+  "reason": "<80-120 words: risk first, observed evidence, two conditional scenarios, and invalidation>",
   "key_factors": ["factor1","factor2","factor3","factor4","factor5"],
   "timeframe_trend": {{"5min":"<up|down|sideways|unavailable>","15min":"<up|down|sideways|unavailable>","1hr":"<up|down|sideways|unavailable>"}},
   "support": [<float>,<float>],
