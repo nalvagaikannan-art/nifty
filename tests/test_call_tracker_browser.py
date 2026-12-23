@@ -108,7 +108,9 @@ def browser_page():
         browser.close()
 
 
-def _load(page, script, calls):
+def _load(page, script, calls, opportunities=None):
+    opportunities = opportunities or []
+
     def mock_api(route):
         if "/call-tracker" in route.request.url:
             payload = {
@@ -125,6 +127,8 @@ def _load(page, script, calls):
                 },
                 "basis": "Mocked browser test data.",
             }
+        elif "/opportunities" in route.request.url:
+            payload = {"count": len(opportunities), "opportunities": opportunities}
         else:
             payload = {"count": 0, "opportunities": []}
 
@@ -211,3 +215,53 @@ def test_empty_result_resets_all_counters(browser_page):
 
     assert page.locator("#ct-rows tr").count() == 1
     assert "பதிவுகள் இல்லை" in page.locator("#ct-rows").inner_text()
+
+
+
+def test_unassessed_opportunity_is_not_displayed_as_entry_approval(browser_page):
+    page, script = browser_page
+    opportunities = [{
+        "timestamp": "2026-12-23T13:30:00Z",
+        "exchange": "NSE",
+        "segment": "INDEX_OPTIONS",
+        "symbol": "NIFTY",
+        "instrument_type": "OPTIONS",
+        "direction": "BULLISH",
+        "action": "BUY CE",
+        "quality_score": 72,
+        "reference_price": 120,
+        "risk_status": "NOT_ASSESSED",
+        "risk_reason": "Current entry-risk authority was not run for this candidate",
+        "data_source": "angel_one_option_chain",
+    }]
+    _load(page, script, [], opportunities=opportunities)
+
+    row = page.locator("#opportunity-rows tr").first
+    assert "NOT ASSESSED" in row.locator("td").nth(6).inner_text()
+    assert "Entry Risk Authority not run" in row.locator("td").nth(6).inner_text()
+    assert "NOT ASSESSED" in page.locator(".card").filter(
+        has=page.locator("#opportunity-rows")
+    ).inner_text()
+
+
+def test_market_closed_fallback_is_labelled_historical(browser_page):
+    page, script = browser_page
+    opportunities = [{
+        "timestamp": "2026-12-23T13:31:00Z",
+        "exchange": "NSE",
+        "segment": "INDEX_OPTIONS",
+        "symbol": "BANKNIFTY",
+        "instrument_type": "OPTIONS",
+        "direction": "BEARISH",
+        "action": "BUY PE",
+        "quality_score": 68,
+        "reference_price": 95,
+        "risk_status": "UNASSESSED",
+        "risk_reason": "Entry-risk authority not run",
+        "data_source": "history_db_closed_fallback",
+    }]
+    _load(page, script, [], opportunities=opportunities)
+
+    row = page.locator("#opportunity-rows tr").first
+    assert "Historical / Market Closed" in row.locator("td").nth(0).inner_text()
+    assert "NOT ASSESSED" in row.locator("td").nth(6).inner_text()
