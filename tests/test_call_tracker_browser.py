@@ -154,6 +154,11 @@ def _load(page, script, calls, opportunities=None):
     page.wait_for_function(
         "document.querySelector('#ct-status').textContent.includes('Loaded')"
     )
+    if opportunities:
+        page.wait_for_function(
+            "expected => document.querySelector('#opportunity-rows').rows.length === expected",
+            len(opportunities),
+        )
 
 
 def _counter(page, element):
