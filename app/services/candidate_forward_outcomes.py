@@ -332,10 +332,10 @@ async def _grade_outcome(db, outcome, now):
 async def process_candidate_forward_outcomes(
     *, now=None, limit=MAX_CANDIDATES_PER_PASS
 ):
-    """Create and grade candidate horizons in bounded write transactions.
+    """Create candidate rows first, then grade them in bounded transactions.
 
-    Each committed chunk is independently idempotent. A later chunk can fail
-    without rolling back already completed candidate observations.
+    Historical quote reads are deliberately separated from outcome creation.
+    Grading uses no_autoflush so quote-history SELECTs do not trigger writes.
     """
     now = _utc_naive(now or datetime.now(timezone.utc))
     stats = {
@@ -360,7 +360,8 @@ async def process_candidate_forward_outcomes(
             )
         )
 
-        # Fetch new candidates and pending observations independently.
+        # Phase 1: create missing horizon rows only. No historical quote
+        # reads are performed while these write transactions are open.
         new_result = await db.execute(
             select(OpportunityLedger)
             .where(~has_any_outcome)
@@ -383,31 +384,58 @@ async def process_candidate_forward_outcomes(
         opportunities = list(by_id.values())
         stats["opportunities_seen"] = len(opportunities)
 
-        processed_in_transaction = 0
+        candidates_in_transaction = 0
         for opportunity in opportunities:
             for horizon in OUTCOME_HORIZONS_MINUTES:
                 existing_result = await db.execute(
-                    select(CandidateForwardOutcome).where(
+                    select(CandidateForwardOutcome.id).where(
                         CandidateForwardOutcome.opportunity_id == opportunity.id,
                         CandidateForwardOutcome.horizon_minutes == horizon,
                     ).limit(1)
                 )
-                outcome = existing_result.scalar_one_or_none()
-                if outcome is None:
-                    outcome = await _create_outcome(db, opportunity, horizon)
-                    if outcome is not None:
-                        stats["outcomes_created"] += 1
+                if existing_result.scalar_one_or_none() is not None:
+                    continue
+                outcome = await _create_outcome(db, opportunity, horizon)
                 if outcome is not None:
-                    if await _grade_outcome(db, outcome, now):
-                        stats["outcomes_graded"] += 1
+                    stats["outcomes_created"] += 1
 
-            processed_in_transaction += 1
-            if processed_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+            candidates_in_transaction += 1
+            if candidates_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
                 await db.commit()
                 stats["transactions_committed"] += 1
-                processed_in_transaction = 0
+                candidates_in_transaction = 0
 
-        if processed_in_transaction:
+        if candidates_in_transaction:
+            await db.commit()
+            stats["transactions_committed"] += 1
+
+        # Phase 2: read pending outcomes and their market observations, then
+        # flush graded state only after the quote reads for each small chunk.
+        pending_outcomes_result = await db.execute(
+            select(CandidateForwardOutcome)
+            .where(CandidateForwardOutcome.status == "pending")
+            .order_by(
+                CandidateForwardOutcome.target_timestamp.asc(),
+                CandidateForwardOutcome.id.asc(),
+            )
+            .limit(batch_limit * len(OUTCOME_HORIZONS_MINUTES))
+        )
+        pending_outcomes = pending_outcomes_result.scalars().all()
+
+        graded_in_transaction = 0
+        for outcome in pending_outcomes:
+            with db.no_autoflush:
+                graded = await _grade_outcome(db, outcome, now)
+            if graded:
+                stats["outcomes_graded"] += 1
+                graded_in_transaction += 1
+
+            if graded_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+                await db.commit()
+                stats["transactions_committed"] += 1
+                graded_in_transaction = 0
+
+        if graded_in_transaction:
             await db.commit()
             stats["transactions_committed"] += 1
 
