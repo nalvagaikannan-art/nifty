@@ -112,7 +112,7 @@ def _load(page, script, calls, opportunities=None):
     opportunities = opportunities or []
 
     def mock_api(route):
-        if "/call-tracker" in route.request.url:
+        if route.request.url.split("?")[0].endswith("/call-tracker"):
             payload = {
                 "count": len(calls),
                 "truncated": False,
