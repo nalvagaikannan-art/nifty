@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.database import Base
 from app.db_lifecycle import initialize_database_schema
-from app.models import DailySignalLedger, ForwardPaperOutcome  # register production tables
+from app.models import DailySignalLedger, ForwardPaperOutcome, ShadowPaperOutcome  # register production tables
 from app.services import forward_paper_outcomes as outcome_service
 
 
@@ -478,7 +478,7 @@ async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
             ),
         ]
 
-        async def wait_for_both_lock_waiters():
+        async def wait_for_one_lock_waiter():
             loop = asyncio.get_running_loop()
             deadline = loop.time() + 10
             last_count = 0
@@ -495,16 +495,16 @@ async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
                     """,
                     app_name,
                 )
-                if last_count >= 2:
+                if last_count >= 1:
                     return last_count
                 await asyncio.sleep(0.05)
 
             raise AssertionError(
-                "Both scheduler connections did not reach PostgreSQL "
-                f"lock wait; observed waiters={last_count}"
+                "The lock-owning scheduler did not reach the held source-row lock; "
+                f"observed waiters={last_count}"
             )
 
-        await asyncio.wait_for(wait_for_both_lock_waiters(), timeout=11)
+        await asyncio.wait_for(wait_for_one_lock_waiter(), timeout=11)
 
         # Releasing this transaction allows both scheduler runs to proceed.
         await holder_session.commit()
@@ -514,9 +514,13 @@ async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
             timeout=20,
         )
 
-        assert first["ledger_rows_seen"] == 1
-        assert second["ledger_rows_seen"] == 1
-        assert first["outcome_rows_created"] + second["outcome_rows_created"] == 5
+        assert first["scheduler_lock_skipped"] != second["scheduler_lock_skipped"]
+        active = second if first["scheduler_lock_skipped"] else first
+        skipped = first if first["scheduler_lock_skipped"] else second
+        assert active["ledger_rows_seen"] == 1
+        assert active["outcome_rows_created"] == 5
+        assert skipped["ledger_rows_seen"] == 0
+        assert skipped["outcome_rows_created"] == 0
 
         async with sessions() as session:
             rows = (
@@ -561,3 +565,114 @@ async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
         finally:
             await holder_engine.dispose()
             await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("processor_name", "outcome_model", "eligibility_name"),
+    [
+        ("process_forward_paper_outcomes", ForwardPaperOutcome, "_eligible"),
+        ("process_shadow_paper_outcomes", ShadowPaperOutcome, "_shadow_eligible"),
+    ],
+)
+async def test_postgres_forward_and_shadow_workers_use_run_wide_advisory_lock(
+    monkeypatch, processor_name, outcome_model, eligibility_name
+):
+    """A second worker must skip while the first owns the whole scheduler pass."""
+    database_url = os.getenv("POSTGRES_TEST_URL")
+    if not database_url:
+        pytest.skip("POSTGRES_TEST_URL is not configured")
+
+    event_ts = datetime(2026, 12, 4, 4, 0)  # 09:30 IST, UTC-naive
+    ledger_key = f"qa-postgres-outcome-worker-lock-{uuid.uuid4().hex}"
+    engine = create_async_engine(database_url, pool_pre_ping=True)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(outcome_service, "AsyncSessionLocal", sessions)
+    monkeypatch.setattr(outcome_service, eligibility_name, lambda row: True)
+
+    started_grading = asyncio.Event()
+    release_grading = asyncio.Event()
+    first_task = None
+    ledger_created = False
+
+    async def hold_grade(session, ledger_row, outcome, event_ts, target_ts,
+                         close_utc, now_utc, sample_end,
+                         entry_classification="FRESH_ENTRY_ALLOWED"):
+        started_grading.set()
+        await release_grading.wait()
+        outcome.status = "matured"
+        outcome.status_reason = "PostgreSQL worker-lock integration test"
+        outcome.last_evaluated_at = now_utc
+        outcome.details = {"actual_trade": False, "paper_only": True}
+        return "matured"
+
+    monkeypatch.setattr(outcome_service, "_grade_matured_horizon", hold_grade)
+    processor = getattr(outcome_service, processor_name)
+    run_at = event_ts + timedelta(hours=3)
+
+    try:
+        await initialize_database_schema(engine, Base.metadata)
+        async with sessions() as session:
+            session.add(
+                DailySignalLedger(
+                    timestamp=event_ts,
+                    symbol="NIFTY",
+                    action="BUY CE",
+                    option_type="CE",
+                    strike=25000.0,
+                    expiry="31DEC2026",
+                    spot=25000.0,
+                    signal_strength=60.0,
+                    confidence=60.0,
+                    lifecycle="CONFIRMED_CALL",
+                    confirmations=3,
+                    ledger_key=ledger_key,
+                    entry_snapshot={"paper_only": True, "actual_trade": False},
+                )
+            )
+            await session.commit()
+            ledger_created = True
+
+        first_task = asyncio.create_task(processor(now=run_at))
+        await asyncio.wait_for(started_grading.wait(), timeout=10)
+
+        second_stats = await asyncio.wait_for(processor(now=run_at), timeout=10)
+        assert second_stats["scheduler_lock_skipped"] is True
+        assert second_stats["ledger_rows_seen"] == 0
+        assert second_stats["outcome_rows_created"] == 0
+        assert second_stats["transactions_committed"] == 0
+
+        release_grading.set()
+        first_stats = await asyncio.wait_for(first_task, timeout=15)
+        assert first_stats["scheduler_lock_skipped"] is False
+        assert first_stats["outcome_rows_created"] == 5
+        assert first_stats["matured_rows"] == 5
+
+        async with sessions() as session:
+            rows = (
+                await session.scalars(
+                    select(outcome_model)
+                    .join(
+                        DailySignalLedger,
+                        DailySignalLedger.id == outcome_model.ledger_id,
+                    )
+                    .where(DailySignalLedger.ledger_key == ledger_key)
+                    .order_by(outcome_model.horizon_minutes)
+                )
+            ).all()
+        assert [row.horizon_minutes for row in rows] == [5, 10, 15, 30, 60]
+        assert all(row.status == "matured" for row in rows)
+    finally:
+        release_grading.set()
+        if first_task is not None and not first_task.done():
+            first_task.cancel()
+            await asyncio.gather(first_task, return_exceptions=True)
+        if ledger_created:
+            async with sessions() as session:
+                await session.execute(
+                    delete(DailySignalLedger).where(
+                        DailySignalLedger.ledger_key == ledger_key
+                    )
+                )
+                await session.commit()
+        await engine.dispose()
