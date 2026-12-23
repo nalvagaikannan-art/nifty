@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select, func
 from app.database import AsyncSessionLocal
-from app.models import MarketData, AnalysisResult, OptionData, AIProviderEvent
+from app.models import MarketData, AnalysisResult, OptionData, AIProviderEvent, DailyClosingReport
 
 from app.services.accuracy_engine import compute_indicator_accuracy
 from app.services.signal_accuracy import (
@@ -346,3 +346,27 @@ async def opportunity_history(
     except Exception:
         logger.exception("Opportunity history query failed")
         raise HTTPException(500, detail="Opportunity history is unavailable")
+
+
+@router.get("/daily-closing-report/latest")
+async def latest_daily_closing_report():
+    """Return the latest persisted IST closing report; read-only, paper observation only."""
+    try:
+        async with AsyncSessionLocal() as session:
+            row = (await session.execute(
+                select(DailyClosingReport)
+                .order_by(DailyClosingReport.report_date_ist.desc())
+                .limit(1)
+            )).scalar_one_or_none()
+        if row is None:
+            return {"status": "not_available", "message": "No daily closing report has been saved yet."}
+        return {
+            "status": "available",
+            "report_date_ist": row.report_date_ist,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "report": row.payload,
+            "execution": "read_only_observation; no broker orders",
+        }
+    except Exception:
+        logger.exception("Latest daily closing report query failed")
+        raise HTTPException(500, detail="Daily closing report is unavailable")
