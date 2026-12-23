@@ -152,6 +152,8 @@ async def test_option_chain_rest_fallback_http_429_sets_shared_cooldown(monkeypa
 
     session = _chain_session(monkeypatch, [])
     session._obj = SimpleNamespace()  # No SDK getMarketData: exercise REST fallback.
+    # Keep this test focused on HTTP 429 handling, not fallback auth headers.
+    session._quote_headers = lambda: {}
     monkeypatch.setattr(
         "app.services.angel_one.httpx.AsyncClient",
         _RateLimitedClient,
