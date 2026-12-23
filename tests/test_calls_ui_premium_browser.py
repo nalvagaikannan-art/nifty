@@ -59,9 +59,9 @@ def _render_call(row):
         try:
             payload = json.dumps({"opportunities": [row], "count": 1})
             page.add_init_script(
-                "window.fetch = async () => ({ok:true, json: async () => "
+                "window.fetch = async () => ({ok:true, json: async () => ("
                 + payload
-                + "});"
+                + ");"
             )
             page.set_content(html)
             page.add_script_tag(content=script)
