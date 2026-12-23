@@ -641,7 +641,7 @@ class AngelOneSession:
             "rate limit",
             "access rate",
             "exceeding access rate",
-            "access denied",
+            "access denied because of exceeding access rate",
         ))
 
     def _record_rate_limit(self, call_name: str) -> None:
