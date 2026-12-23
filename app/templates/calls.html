@@ -95,11 +95,9 @@
         ? row.evidence.price_levels : {};
       const entryPrice = premium.entry_price;
       const stopPrice = premium.sl;
-      const targetPrice = [premium.t1, premium.t2, premium.t3].find(
-        value => value !== null && value !== "" && Number.isFinite(Number(value))
-      );
       const isRecordedPrice = value => value !== null && value !== undefined
         && value !== "" && Number.isFinite(Number(value)) && Number(value) > 0;
+      const targetPrice = [premium.t1, premium.t2, premium.t3].find(isRecordedPrice);
       const fmtPrice = value => isRecordedPrice(value)
         ? "₹" + Number(value).toFixed(2) : "Not recorded";
       const hasPremiumLevels = [entryPrice, stopPrice, targetPrice].every(isRecordedPrice);
