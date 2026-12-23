@@ -425,29 +425,31 @@ async def process_candidate_forward_outcomes(
 
         # Phase 2: read pending outcomes and their market observations, then
         # flush graded state only after the quote reads for each small chunk.
-        # Lock only one transaction-sized batch. Loading a large result set
-        # and committing every ten rows would release locks for rows that have
-        # not yet been graded, allowing another scheduler worker to race them.
-        pending_outcomes_result = await db.execute(
-            _locked_pending_outcomes_stmt()
-        )
-        pending_outcomes = pending_outcomes_result.scalars().all()
+        # Fetch and commit one locked transaction-sized batch at a time.
+        # Never hold locks for rows that will be processed after a commit.
+        while True:
+            pending_outcomes_result = await db.execute(
+                _locked_pending_outcomes_stmt()
+            )
+            pending_outcomes = pending_outcomes_result.scalars().all()
+            if not pending_outcomes:
+                break
 
-        graded_in_transaction = 0
-        for outcome in pending_outcomes:
-            with db.no_autoflush:
-                graded = await _grade_outcome(db, outcome, now)
-            if graded:
-                stats["outcomes_graded"] += 1
-                graded_in_transaction += 1
+            graded_in_batch = 0
+            for outcome in pending_outcomes:
+                with db.no_autoflush:
+                    graded = await _grade_outcome(db, outcome, now)
+                if graded:
+                    stats["outcomes_graded"] += 1
+                    graded_in_batch += 1
 
-            if graded_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+            if graded_in_batch:
                 await db.commit()
                 stats["transactions_committed"] += 1
-                graded_in_transaction = 0
 
-        if graded_in_transaction:
-            await db.commit()
-            stats["transactions_committed"] += 1
+            # Pending rows are ordered by target time. If this oldest batch
+            # contains an immature row, later rows cannot be mature yet.
+            if graded_in_batch < len(pending_outcomes):
+                break
 
     return stats
