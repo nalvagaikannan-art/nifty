@@ -2315,6 +2315,13 @@ class AngelOneSession:
                         headers=self._quote_headers(),
                         json={"mode": "FULL", "exchangeTokens": {derivative_exchange: batch}},
                     )
+                    if resp.status_code == 429:
+                        self._record_rate_limit(
+                            f"option_chain_quotes:{sym}:batch{i // 50 + 1}:http429"
+                        )
+                        raise AngelOneError(
+                            "Angel One rate limit for option-chain REST fallback: HTTP 429"
+                        )
                     body = resp.json() if resp.content else {}
                     # REST response log — exact error visible in logs
                     if isinstance(body, dict) and body.get("status") is False:
