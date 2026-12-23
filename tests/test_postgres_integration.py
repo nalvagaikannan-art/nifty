@@ -561,3 +561,126 @@ async def test_postgres_scheduler_waits_for_source_row_lock(monkeypatch):
         finally:
             await holder_engine.dispose()
             await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_candidate_workers_skip_rows_locked_by_another_worker(monkeypatch):
+    """A second grader must skip the first worker's locked pending batch."""
+    database_url = os.getenv("POSTGRES_TEST_URL")
+    if not database_url:
+        pytest.skip("POSTGRES_TEST_URL is not configured")
+
+    from app.models import CandidateForwardOutcome, OpportunityLedger
+    from app.services import candidate_forward_outcomes as candidate_service
+
+    event_key = f"qa-postgres-candidate-lock-{uuid.uuid4().hex}"
+    event_ts = datetime(2026, 12, 1, 4, 0)  # UTC-naive
+    engine = create_async_engine(database_url, pool_pre_ping=True)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(candidate_service, "AsyncSessionLocal", sessions)
+
+    started_grading = asyncio.Event()
+    release_grading = asyncio.Event()
+    opportunity_id = None
+    first_task = None
+
+    async def hold_grade_until_released(db, outcome, now):
+        started_grading.set()
+        await release_grading.wait()
+        outcome.status = "matured"
+        outcome.status_reason = "PostgreSQL concurrency test"
+        outcome.last_evaluated_at = now
+        return True
+
+    try:
+        await initialize_database_schema(engine, Base.metadata)
+        async with sessions() as session:
+            opportunity = OpportunityLedger(
+                event_key=event_key,
+                timestamp=event_ts,
+                exchange="NSE",
+                segment="NFO",
+                symbol="NIFTY",
+                direction="UP",
+                opportunity_action="BUY CE",
+                quality_score=60.0,
+                confidence=60.0,
+                lifecycle="CONFIRMED",
+                risk_status="APPROVED",
+                evidence={"paper_only": True, "actual_trade": False},
+            )
+            session.add(opportunity)
+            await session.flush()
+            opportunity_id = opportunity.id
+            for horizon in (5, 10, 15, 30, 60):
+                session.add(
+                    CandidateForwardOutcome(
+                        opportunity_id=opportunity_id,
+                        symbol="NIFTY",
+                        action="BUY CE",
+                        horizon_minutes=horizon,
+                        event_timestamp=event_ts,
+                        target_timestamp=event_ts + timedelta(minutes=horizon),
+                        status="pending",
+                        details={"paper_only": True, "actual_trade": False},
+                    )
+                )
+            await session.commit()
+
+        original_stmt = candidate_service._locked_pending_outcomes_stmt
+        monkeypatch.setattr(
+            candidate_service,
+            "_locked_pending_outcomes_stmt",
+            lambda: original_stmt().where(
+                CandidateForwardOutcome.opportunity_id == opportunity_id
+            ),
+        )
+        monkeypatch.setattr(
+            candidate_service, "_grade_outcome", hold_grade_until_released
+        )
+
+        run_at = event_ts + timedelta(days=1)
+        first_task = asyncio.create_task(
+            candidate_service.process_candidate_forward_outcomes(now=run_at)
+        )
+        await asyncio.wait_for(started_grading.wait(), timeout=10)
+
+        # The first worker holds row locks for its selected batch. SKIP LOCKED
+        # must make the second worker return without grading those same rows.
+        second_stats = await asyncio.wait_for(
+            candidate_service.process_candidate_forward_outcomes(now=run_at),
+            timeout=10,
+        )
+        assert second_stats["outcomes_graded"] == 0
+        assert second_stats["transactions_committed"] == 0
+
+        release_grading.set()
+        first_stats = await asyncio.wait_for(first_task, timeout=15)
+        assert first_stats["outcomes_graded"] == 5
+
+        async with sessions() as session:
+            rows = (
+                await session.scalars(
+                    select(CandidateForwardOutcome)
+                    .where(
+                        CandidateForwardOutcome.opportunity_id == opportunity_id
+                    )
+                    .order_by(CandidateForwardOutcome.horizon_minutes)
+                )
+            ).all()
+        assert [row.horizon_minutes for row in rows] == [5, 10, 15, 30, 60]
+        assert all(row.status == "matured" for row in rows)
+    finally:
+        release_grading.set()
+        if first_task is not None and not first_task.done():
+            first_task.cancel()
+            await asyncio.gather(first_task, return_exceptions=True)
+        if opportunity_id is not None:
+            async with sessions() as session:
+                await session.execute(
+                    delete(OpportunityLedger).where(
+                        OpportunityLedger.id == opportunity_id
+                    )
+                )
+                await session.commit()
+        await engine.dispose()
