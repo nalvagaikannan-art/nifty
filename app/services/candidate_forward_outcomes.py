@@ -411,6 +411,9 @@ async def process_candidate_forward_outcomes(
 
         # Phase 2: read pending outcomes and their market observations, then
         # flush graded state only after the quote reads for each small chunk.
+        # Lock only one transaction-sized batch. Loading a large result set
+        # and committing every ten rows would release locks for rows that have
+        # not yet been graded, allowing another scheduler worker to race them.
         pending_outcomes_result = await db.execute(
             select(CandidateForwardOutcome)
             .where(CandidateForwardOutcome.status == "pending")
@@ -418,7 +421,8 @@ async def process_candidate_forward_outcomes(
                 CandidateForwardOutcome.target_timestamp.asc(),
                 CandidateForwardOutcome.id.asc(),
             )
-            .limit(batch_limit * len(OUTCOME_HORIZONS_MINUTES))
+            .limit(MAX_CANDIDATES_PER_TRANSACTION)
+            .with_for_update(skip_locked=True)
         )
         pending_outcomes = pending_outcomes_result.scalars().all()
 
