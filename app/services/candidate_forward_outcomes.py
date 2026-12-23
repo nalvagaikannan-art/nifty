@@ -31,6 +31,8 @@ from app.utils.expiry import canonical_expiry, expiry_matches
 logger = logging.getLogger(__name__)
 
 MAX_CANDIDATES_PER_PASS = 500
+# Bound the lifetime of write transactions during historical grading.
+MAX_CANDIDATES_PER_TRANSACTION = 10
 MAX_QUOTES_PER_CONTRACT = 20000
 _FINAL_STATUSES = {
     "matured",
@@ -327,16 +329,35 @@ async def _grade_outcome(db, outcome, now):
         outcome.status_reason = "no_valid_same_contract_same_source_target_quote"
     return True
 
+def _locked_pending_outcomes_stmt(limit=MAX_CANDIDATES_PER_TRANSACTION):
+    """Select one transaction-sized pending batch without worker overlap."""
+    return (
+        select(CandidateForwardOutcome)
+        .where(CandidateForwardOutcome.status == "pending")
+        .order_by(
+            CandidateForwardOutcome.target_timestamp.asc(),
+            CandidateForwardOutcome.id.asc(),
+        )
+        .limit(max(1, min(int(limit), MAX_CANDIDATES_PER_TRANSACTION)))
+        .with_for_update(skip_locked=True)
+    )
+
+
 async def process_candidate_forward_outcomes(
     *, now=None, limit=MAX_CANDIDATES_PER_PASS
 ):
-    """Create and grade candidate horizons idempotently."""
+    """Create candidate rows first, then grade them in bounded transactions.
+
+    Historical quote reads are deliberately separated from outcome creation.
+    Grading uses no_autoflush so quote-history SELECTs do not trigger writes.
+    """
     now = _utc_naive(now or datetime.now(timezone.utc))
     stats = {
         "opportunities_seen": 0,
         "outcomes_created": 0,
         "outcomes_graded": 0,
         "errors": 0,
+        "transactions_committed": 0,
     }
 
     async with AsyncSessionLocal() as db:
@@ -353,7 +374,8 @@ async def process_candidate_forward_outcomes(
             )
         )
 
-        # Fetch new candidates and pending observations independently.
+        # Phase 1: create missing horizon rows only. No historical quote
+        # reads are performed while these write transactions are open.
         new_result = await db.execute(
             select(OpportunityLedger)
             .where(~has_any_outcome)
@@ -376,23 +398,58 @@ async def process_candidate_forward_outcomes(
         opportunities = list(by_id.values())
         stats["opportunities_seen"] = len(opportunities)
 
+        candidates_in_transaction = 0
         for opportunity in opportunities:
             for horizon in OUTCOME_HORIZONS_MINUTES:
                 existing_result = await db.execute(
-                    select(CandidateForwardOutcome).where(
+                    select(CandidateForwardOutcome.id).where(
                         CandidateForwardOutcome.opportunity_id == opportunity.id,
                         CandidateForwardOutcome.horizon_minutes == horizon,
                     ).limit(1)
                 )
-                outcome = existing_result.scalar_one_or_none()
-                if outcome is None:
-                    outcome = await _create_outcome(db, opportunity, horizon)
-                    if outcome is not None:
-                        stats["outcomes_created"] += 1
+                if existing_result.scalar_one_or_none() is not None:
+                    continue
+                outcome = await _create_outcome(db, opportunity, horizon)
                 if outcome is not None:
-                    if await _grade_outcome(db, outcome, now):
-                        stats["outcomes_graded"] += 1
+                    stats["outcomes_created"] += 1
 
-        await db.commit()
+            candidates_in_transaction += 1
+            if candidates_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+                await db.commit()
+                stats["transactions_committed"] += 1
+                candidates_in_transaction = 0
+
+        if candidates_in_transaction:
+            await db.commit()
+            stats["transactions_committed"] += 1
+
+        # Phase 2: read pending outcomes and their market observations, then
+        # flush graded state only after the quote reads for each small chunk.
+        # Fetch and commit one locked transaction-sized batch at a time.
+        # Never hold locks for rows that will be processed after a commit.
+        while True:
+            pending_outcomes_result = await db.execute(
+                _locked_pending_outcomes_stmt()
+            )
+            pending_outcomes = pending_outcomes_result.scalars().all()
+            if not pending_outcomes:
+                break
+
+            graded_in_batch = 0
+            for outcome in pending_outcomes:
+                with db.no_autoflush:
+                    graded = await _grade_outcome(db, outcome, now)
+                if graded:
+                    stats["outcomes_graded"] += 1
+                    graded_in_batch += 1
+
+            if graded_in_batch:
+                await db.commit()
+                stats["transactions_committed"] += 1
+
+            # Pending rows are ordered by target time. If this oldest batch
+            # contains an immature row, later rows cannot be mature yet.
+            if graded_in_batch < len(pending_outcomes):
+                break
 
     return stats

@@ -82,7 +82,9 @@ def test_calls_page_contains_no_prohibited_status_labels():
 def test_calls_page_renders_recorded_premium_and_underlying_levels_without_mixing_them():
     assert "premium.entry_price" in TEMPLATE
     assert "premium.sl" in TEMPLATE
-    assert "premium.t1 ?? premium.t2 ?? premium.t3" in TEMPLATE
+    assert "const targetPrice = [premium.t1, premium.t2, premium.t3].find(" in TEMPLATE
+    assert "const isRecordedPrice = value => value !== null && value !== undefined" in TEMPLATE
+    assert "Number.isFinite(Number(value)) && Number(value) > 0" in TEMPLATE
     assert "priceLevels.entry_zone" in TEMPLATE
     assert "priceLevels.stop_loss" in TEMPLATE
     assert "Underlying index levels (not option premium)" in TEMPLATE

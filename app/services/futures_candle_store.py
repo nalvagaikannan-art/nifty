@@ -5,6 +5,7 @@ computed here is therefore labelled a broker-candle-derived estimate.
 """
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta, timezone, time as clock_time
 from zoneinfo import ZoneInfo
 
@@ -146,6 +147,110 @@ def calculate_broker_candle_vwap_estimate(
     }
 
 
+async def _persist_futures_candles(symbol, contract, candles, fetched_at):
+    """Validate bars, read existing contract rows once, then persist once."""
+    valid_by_timestamp = {}
+
+    for candle in candles or []:
+        timestamp = _parse_candle_timestamp(
+            candle.get("timestamp") or candle.get("date")
+        )
+        if timestamp is None:
+            continue
+        try:
+            open_price = float(candle["open"])
+            high = float(candle["high"])
+            low = float(candle["low"])
+            close = float(candle["close"])
+            volume = int(candle.get("volume", 0))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+        if (
+            not all(math.isfinite(value) for value in (
+                open_price, high, low, close
+            ))
+            or min(open_price, high, low, close) <= 0
+            or high < max(open_price, low, close)
+            or low > min(open_price, high, close)
+            or volume < 0
+        ):
+            continue
+
+        # If the provider repeats a minute, retain its latest payload.
+        valid_by_timestamp[timestamp] = {
+            "open_price": open_price,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+        }
+
+    if not valid_by_timestamp:
+        return 0, 0
+
+    exchange = str(contract["exchange"])
+    token = str(contract["token"])
+    tradingsymbol = str(contract["tradingsymbol"])
+    expiry = str(contract["expiry"])
+    timestamps = list(valid_by_timestamp)
+
+    inserted = 0
+    updated = 0
+
+    async with AsyncSessionLocal() as session:
+        existing_result = await session.scalars(
+            select(FuturesCandle).where(
+                FuturesCandle.exchange == exchange,
+                FuturesCandle.instrument_token == token,
+                FuturesCandle.interval == "ONE_MINUTE",
+                FuturesCandle.timestamp.in_(timestamps),
+            )
+        )
+        existing_by_timestamp = {
+            row.timestamp: row for row in existing_result.all()
+        }
+
+        # No SELECT occurs after the first mutation, avoiding loop autoflush.
+        for timestamp, values in valid_by_timestamp.items():
+            existing = existing_by_timestamp.get(timestamp)
+            if existing is not None:
+                existing.underlying = symbol
+                existing.tradingsymbol = tradingsymbol
+                existing.expiry = expiry
+                existing.open_price = values["open_price"]
+                existing.high = values["high"]
+                existing.low = values["low"]
+                existing.close = values["close"]
+                existing.volume = values["volume"]
+                existing.fetched_at = fetched_at
+                updated += 1
+                continue
+
+            session.add(FuturesCandle(
+                underlying=symbol,
+                exchange=exchange,
+                tradingsymbol=tradingsymbol,
+                instrument_token=token,
+                expiry=expiry,
+                interval="ONE_MINUTE",
+                timestamp=timestamp,
+                open_price=values["open_price"],
+                high=values["high"],
+                low=values["low"],
+                close=values["close"],
+                volume=values["volume"],
+                data_source="angel_one_historical_candle",
+                fetched_at=fetched_at,
+            ))
+            inserted += 1
+
+        if inserted or updated:
+            await session.commit()
+
+    return inserted, updated
+
+
 async def collect_futures_candles_once(symbol, now=None):
     """Fetch a short overlap and persist bars without mixing rolled contracts."""
     now = now or now_ist()
@@ -195,69 +300,9 @@ async def collect_futures_candles_once(symbol, now=None):
         return {"status": "invalid_contract_identity", "symbol": symbol}
 
     fetched_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    inserted = 0
-    updated = 0
-    async with AsyncSessionLocal() as session:
-        for candle in candles:
-            timestamp = _parse_candle_timestamp(candle.get("timestamp") or candle.get("date"))
-            if timestamp is None:
-                continue
-            try:
-                open_price = float(candle["open"])
-                high = float(candle["high"])
-                low = float(candle["low"])
-                close = float(candle["close"])
-                volume = int(candle.get("volume", 0))
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-            if min(open_price, high, low, close) <= 0 or high < max(open_price, low, close) or low > min(open_price, high, close) or volume < 0:
-                continue
-            identity = (
-                select(FuturesCandle)
-                .where(
-                    FuturesCandle.exchange == str(contract["exchange"]),
-                    FuturesCandle.instrument_token == str(contract["token"]),
-                    FuturesCandle.interval == "ONE_MINUTE",
-                    FuturesCandle.timestamp == timestamp,
-                )
-                .limit(1)
-            )
-            existing = await session.scalar(identity)
-            if existing is not None:
-                # The newest minute can be returned while still forming.
-                # Refresh overlapping bars so the persisted record converges
-                # to the broker's completed OHLCV rather than freezing its
-                # first partial observation.
-                existing.underlying = symbol
-                existing.tradingsymbol = str(contract["tradingsymbol"])
-                existing.expiry = str(contract["expiry"])
-                existing.open_price = open_price
-                existing.high = high
-                existing.low = low
-                existing.close = close
-                existing.volume = volume
-                existing.fetched_at = fetched_at
-                updated += 1
-                continue
-            session.add(FuturesCandle(
-                underlying=symbol,
-                exchange=str(contract["exchange"]),
-                tradingsymbol=str(contract["tradingsymbol"]),
-                instrument_token=str(contract["token"]),
-                expiry=str(contract["expiry"]),
-                interval="ONE_MINUTE",
-                timestamp=timestamp,
-                open_price=open_price,
-                high=high,
-                low=low,
-                close=close,
-                volume=volume,
-                data_source="angel_one_historical_candle",
-                fetched_at=fetched_at,
-            ))
-            inserted += 1
-        if inserted or updated:
-            await session.commit()
+    inserted, updated = await _persist_futures_candles(
+        symbol, contract, candles, fetched_at
+    )
     return {
         "status": "ok",
         "symbol": symbol,
