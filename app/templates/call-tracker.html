@@ -347,7 +347,7 @@
           const reason = item.risk_reason || item.data_source || 'No entry-risk reason recorded';
           const historicalClosed = isClosedFallbackOpportunity(item);
           const eventTime = fmtTime(item.timestamp) +
-            (historicalClosed ? '\\nHistorical / Market Closed' : '');
+            (historicalClosed ? ' — Historical / Market Closed' : '');
           const cells = [
             eventTime,
             item.exchange + ' / ' + item.segment,
