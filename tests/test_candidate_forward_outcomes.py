@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.dialects import postgresql
 
 from app.database import Base
 from app.models import (
@@ -477,3 +478,19 @@ async def test_candidate_outcomes_commit_in_bounded_candidate_chunks(candidate_s
         )
 
     assert count == 55
+
+
+
+def test_candidate_pending_batch_uses_skip_locked_and_transaction_limit():
+    statement = candidate_outcomes._locked_pending_outcomes_stmt()
+    compiled = str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "FOR UPDATE SKIP LOCKED" in compiled
+    assert "LIMIT 10" in compiled
+    assert "candidate_forward_outcomes.status = 'pending'" in compiled
+    assert "candidate_forward_outcomes.target_timestamp ASC" in compiled
