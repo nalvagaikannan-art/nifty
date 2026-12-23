@@ -130,5 +130,6 @@ def test_daily_closing_report_browser_escapes_untrusted_report_text():
     rendered = _render_report(payload)
     assert "<img" not in rendered["html"]
     assert "<script>" not in rendered["html"]
-    assert "&lt;script&gt;" not in rendered["html"]
+    assert "&lt;script&gt;bad()&lt;/script&gt;" in rendered["html"]
     assert "<script>bad()</script>" in rendered["content"]
+    assert "bad()" in rendered["content"]
