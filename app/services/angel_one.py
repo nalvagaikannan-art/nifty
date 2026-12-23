@@ -2219,10 +2219,8 @@ class AngelOneSession:
         except Exception as e:
             logger.debug("Bundled futures token unavailable for %s: %s", sym, e)
 
-        # FIX (2026-08-20): use_sdk check-க்கு INFO log சேர்த்தோம்.
-        # "use_sdk=False" வந்தா SmartAPI SDK-ல் getMarketData இல்லை —
-        # REST fallback try ஆகும், அது "Invalid Token" error குடுக்கும்.
-        # Solution: pip install --upgrade smartapi-python
+        # Option-chain quotes require the SDK method because the raw REST
+        # fallback has no verified authentication-header implementation.
         use_sdk = hasattr(self._obj, "getMarketData")
         logger.info(
             f"Angel One option chain: {sym} expiry={chosen_expiry}, "
