@@ -133,3 +133,4 @@ async def test_option_chain_keeps_a_missing_pe_quote_absent(monkeypatch):
     row = result["data"][0]
     assert row["CE"]["lastPrice"] == 125.5
     assert "PE" not in row
+
