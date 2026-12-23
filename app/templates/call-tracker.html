@@ -32,7 +32,7 @@
   <div class="accuracy-intro">
     <div class="intro-card">
       <div class="intro-title">✅ புதிய entry அனுமதி</div>
-      <div class="intro-text">Frozen metadata-ல் <b>fresh_entry_allowed = true</b> மற்றும் version 1 உள்ள பதிவுகள் மட்டுமே புதிய call அனுமதி பெற்றதாக வகைப்படுத்தப்படும்.</div>
+      <div class="intro-text">Frozen metadata-ல் <b>fresh_entry_allowed = true</b>, metadata version 2 மற்றும் சரியான Entry Risk Authority approval உள்ள பதிவுகள் மட்டுமே புதிய entry அனுமதி பெற்றதாக வகைப்படுத்தப்படும். Version 1 பதிவுகள் legacy; அவை risk approval அல்ல.</div>
     </div>
     <div class="intro-card">
       <div class="intro-title">🎯 Target / Stop replay</div>
@@ -60,7 +60,7 @@
       <h3>வாய்ப்பு பட்டியல் — ஆய்வு செய்யப்பட்ட Candidates</h3>
       <span id="opportunity-count" class="sub">Loading...</span>
     </div>
-    <p class="sub">இங்கு அனுமதி கிடைத்ததும் மறுக்கப்பட்டதும் ஆகிய இருவகை வாய்ப்புகளும் வரும். <b>வாய்ப்பு</b> என்பது சந்தை ஆய்வு; <b>Entry அனுமதி</b> என்பது தனி Risk முடிவு. Quality score தரவரிசை மட்டுமே — வெற்றி சதவீதம் அல்ல. இவை Broker orders, fills அல்லது Paper trades அல்ல.</p>
+    <p class="sub">இங்கு அனுமதி கிடைத்ததும் மறுக்கப்பட்டதும் ஆகிய இருவகை வாய்ப்புகளும் வரும். <b>வாய்ப்பு</b> என்பது சந்தை ஆய்வு; <b>Entry அனுமதி</b> என்பது தனி Risk முடிவு. <b>NOT ASSESSED</b> என்றால் Entry Risk Authority இயங்கவில்லை — அது அனுமதி அல்ல. Quality score தரவரிசை மட்டுமே — வெற்றி சதவீதம் அல்ல. இவை Broker orders, fills அல்லது Paper trades அல்ல.</p>
     <div class="ct-op-filters" aria-label="வாய்ப்பு பட்டியல் வடிகட்டிகள்">
       <label>Exchange <select id="op-exchange"><option value="ALL">அனைத்தும்</option><option value="NSE">NSE</option><option value="BSE">BSE</option><option value="MCX">MCX</option></select></label>
       <label>Segment <select id="op-segment"><option value="ALL">அனைத்தும்</option><option value="INDEX_OPTIONS">Index Options</option><option value="INDEX_OPTION">Index Option</option><option value="COMMODITY_FUTURES">Commodity Futures</option><option value="STOCK_OPTIONS">Stock Options</option><option value="STOCK_FUTURES">Stock Futures</option></select></label>
@@ -73,6 +73,7 @@
         <tbody id="opportunity-rows"><tr><td colspan="8">Loading opportunities...</td></tr></tbody>
       </table>
     </div>
+    <p class="sub">Historical / Market Closed என்பது சந்தை நேரத்திற்குப் பிந்தைய fallback observation; அதை தற்போதைய live opportunity அல்லது entry அனுமதியாகக் கருத வேண்டாம்.</p>
   </div>
 
   <div class="card glass">
@@ -305,6 +306,27 @@
     });
   }
 
+  function opportunityRiskText(item){
+    const status = String(item.risk_status || '').trim().toUpperCase();
+    if (status === 'APPROVED'){
+      return 'APPROVED — recorded risk assessment only; not a current entry instruction';
+    }
+    if (status === 'DENIED'){
+      return 'DENIED — entry blocked';
+    }
+    // Fail closed: missing, unknown, or non-terminal risk states are never
+    // presented as approval. The explicit label explains that authority did
+    // not produce an approval decision for this observation.
+    return 'NOT ASSESSED — Entry Risk Authority not run (' +
+      (status || 'status unavailable').replace(/_/g,' ') + ')';
+  }
+
+  function isClosedFallbackOpportunity(item){
+    return String(item.data_source || '').toLowerCase().includes(
+      'history_db_closed_fallback'
+    );
+  }
+
   function loadOpportunities(days){
     const params = new URLSearchParams({days:String(days),limit:'200'});
     if ($opExchange.val() !== 'ALL') params.set('exchange',$opExchange.val());
@@ -323,14 +345,17 @@
         }
         rows.forEach(function(item){
           const reason = item.risk_reason || item.data_source || 'No entry-risk reason recorded';
+          const historicalClosed = isClosedFallbackOpportunity(item);
+          const eventTime = fmtTime(item.timestamp) +
+            (historicalClosed ? ' — Historical / Market Closed' : '');
           const cells = [
-            fmtTime(item.timestamp),
+            eventTime,
             item.exchange + ' / ' + item.segment,
             item.symbol + ' / ' + item.instrument_type,
             item.direction + ' / ' + item.action,
             Number(item.quality_score || 0).toFixed(1) + ' / 100',
             fmtMoney(item.reference_price),
-            item.risk_status,
+            opportunityRiskText(item),
             reason
           ];
           const $tr = $('<tr>');
