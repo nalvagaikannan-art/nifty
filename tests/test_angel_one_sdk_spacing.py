@@ -89,3 +89,56 @@ async def test_foreground_sdk_call_overtakes_queued_background_call(monkeypatch)
     await asyncio.gather(background_task, foreground_task)
 
     assert order == ["foreground", "background"]
+
+
+@pytest.mark.asyncio
+async def test_sdk_boundary_applies_shared_cooldown_for_rate_limit_json_response(monkeypatch):
+    monkeypatch.setattr(angel_one_module, "_MIN_CALL_INTERVAL", 0.0)
+    session = AngelOneSession()
+    session._obj = SimpleNamespace(
+        ping=lambda: {
+            "status": False,
+            "errorcode": "AB1021",
+            "message": "Exceeding access rate",
+        }
+    )
+
+    before = time.time()
+    response = await session._run_sdk_call("ping")
+
+    assert response["status"] is False
+    assert session._rate_limit_cooldown_until >= before + 7.5
+
+
+@pytest.mark.asyncio
+async def test_sdk_boundary_applies_shared_cooldown_when_sdk_raises(monkeypatch):
+    monkeypatch.setattr(angel_one_module, "_MIN_CALL_INTERVAL", 0.0)
+    session = AngelOneSession()
+
+    def broker_call():
+        raise RuntimeError("AB1021: Exceeding access rate")
+
+    session._obj = SimpleNamespace(ping=broker_call)
+
+    before = time.time()
+    with pytest.raises(RuntimeError, match="AB1021"):
+        await session._run_sdk_call("ping")
+
+    assert session._rate_limit_cooldown_until >= before + 7.5
+
+
+@pytest.mark.asyncio
+async def test_sdk_boundary_does_not_cooldown_successful_response_with_rate_limit_word(monkeypatch):
+    monkeypatch.setattr(angel_one_module, "_MIN_CALL_INTERVAL", 0.0)
+    session = AngelOneSession()
+    session._obj = SimpleNamespace(
+        ping=lambda: {
+            "status": True,
+            "data": {"note": "rate limit configuration metadata"},
+        }
+    )
+
+    response = await session._run_sdk_call("ping")
+
+    assert response["status"] is True
+    assert session._rate_limit_cooldown_until == 0.0
