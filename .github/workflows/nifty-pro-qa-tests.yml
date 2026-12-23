@@ -18,6 +18,7 @@ on:
       - unified-app-worktree
       - qa/integration-merge-candidate-20261204
       - qa/cas2-expiry-aware-market-session-20261205
+      - qa/integrated-db-candles-on-pr59-20261223
   workflow_dispatch:
 
 permissions:
