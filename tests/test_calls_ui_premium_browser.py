@@ -120,3 +120,14 @@ def test_calls_browser_uses_next_valid_premium_target_when_t1_is_blank():
 
     assert "Option Premium Target" in rendered
     assert "₹130.00" in rendered
+
+def test_calls_browser_skips_non_positive_premium_targets():
+    row = _call_row()
+    row["evidence"]["candidate_contract"]["t1"] = 0
+    row["evidence"]["candidate_contract"]["t2"] = 130
+
+    rendered = _render_call(row)
+
+    assert "Option Premium Target" in rendered
+    assert "₹130.00" in rendered
+\n
