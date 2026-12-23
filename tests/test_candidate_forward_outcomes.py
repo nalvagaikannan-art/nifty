@@ -38,8 +38,9 @@ async def _add_candidate(
     action="BUY CE",
     evidence=None,
     reference_price=25000.0,
+    timestamp=None,
 ):
-    event_ts = _event_time()
+    event_ts = timestamp or _event_time()
     row = OpportunityLedger(
         event_key=f"test:{action}:{event_ts.isoformat()}",
         timestamp=event_ts,
@@ -449,3 +450,30 @@ async def test_wait_spot_quote_after_cash_close_is_excluded(
         )
         assert outcome.spot_target_price == 25050.0
         assert outcome.spot_return_pct == pytest.approx(0.2)
+
+
+@pytest.mark.asyncio
+async def test_candidate_outcomes_commit_in_bounded_candidate_chunks(candidate_session):
+    async with candidate_session() as db:
+        for index in range(11):
+            event_ts = _event_time() + timedelta(minutes=index)
+            await _add_candidate(
+                db, action="WAIT", timestamp=event_ts
+            )
+        await db.commit()
+
+    stats = await candidate_outcomes.process_candidate_forward_outcomes(
+        now=_event_time() + timedelta(hours=2)
+    )
+
+    assert stats["opportunities_seen"] == 11
+    assert stats["outcomes_created"] == 55
+    # Two creation commits plus six grading commits for 55 outcomes.
+    assert stats["transactions_committed"] == 8
+
+    async with candidate_session() as db:
+        count = await db.scalar(
+            select(func.count()).select_from(CandidateForwardOutcome)
+        )
+
+    assert count == 55
