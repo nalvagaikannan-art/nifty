@@ -157,7 +157,7 @@ def _load(page, script, calls, opportunities=None):
     if opportunities:
         page.wait_for_function(
             "expected => document.querySelector('#opportunity-rows').rows.length === expected",
-            len(opportunities),
+            arg=len(opportunities),
         )
 
 
