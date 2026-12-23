@@ -68,28 +68,53 @@ async def _outcome_worker_session(lock_key):
         return
 
     async with bind.connect() as connection:
-        acquired = bool(await connection.scalar(
-            text("SELECT pg_try_advisory_lock(:lock_key)"),
-            {"lock_key": lock_key},
-        ))
-        await connection.commit()
-        if not acquired:
-            yield None, False
-            return
-
+        acquired = False
         try:
+            acquired = bool(await connection.scalar(
+                text("SELECT pg_try_advisory_lock(:lock_key)"),
+                {"lock_key": lock_key},
+            ))
+            await connection.commit()
+            if not acquired:
+                yield None, False
+                return
+
             async with AsyncSession(
                 bind=connection, expire_on_commit=False
             ) as session:
                 yield session, True
-        finally:
-            unlocked = await connection.scalar(
-                text("SELECT pg_advisory_unlock(:lock_key)"),
-                {"lock_key": lock_key},
-            )
-            await connection.commit()
-            if not unlocked:
-                raise RuntimeError("PostgreSQL outcome scheduler lock was not released")
+        except BaseException:
+            # Preserve the processor/acquisition error if cleanup also fails.
+            # A failed unlock must invalidate the pinned connection: returning
+            # it to the pool could leave a session-level lock held by that
+            # pooled PostgreSQL connection.
+            if acquired:
+                try:
+                    unlocked = await connection.scalar(
+                        text("SELECT pg_advisory_unlock(:lock_key)"),
+                        {"lock_key": lock_key},
+                    )
+                    await connection.commit()
+                    if not unlocked:
+                        await connection.invalidate()
+                except BaseException:
+                    await connection.invalidate()
+            raise
+        else:
+            if acquired:
+                try:
+                    unlocked = await connection.scalar(
+                        text("SELECT pg_advisory_unlock(:lock_key)"),
+                        {"lock_key": lock_key},
+                    )
+                    await connection.commit()
+                    if not unlocked:
+                        raise RuntimeError(
+                            "PostgreSQL outcome scheduler lock was not released"
+                        )
+                except BaseException:
+                    await connection.invalidate()
+                    raise
 
 
 def _positive(value):
