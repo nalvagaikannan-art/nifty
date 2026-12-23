@@ -265,3 +265,11 @@ def test_market_closed_fallback_is_labelled_historical(browser_page):
     row = page.locator("#opportunity-rows tr").first
     assert "Historical / Market Closed" in row.locator("td").nth(0).inner_text()
     assert "NOT ASSESSED" in row.locator("td").nth(6).inner_text()
+
+
+
+def test_call_tracker_intro_requires_v2_entry_risk_authority():
+    template = TEMPLATE.read_text(encoding="utf-8")
+    assert "metadata version 2" in template
+    assert "Entry Risk Authority approval" in template
+    assert "Version 1 பதிவுகள் legacy" in template
