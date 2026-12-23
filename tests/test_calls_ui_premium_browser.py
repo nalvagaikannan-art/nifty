@@ -43,7 +43,7 @@ def _call_row(*, premium=True):
 
 def _render_call(row):
     source = TEMPLATE.read_text(encoding="utf-8")
-    match = re.search(r"<script>\\s*(.*?)\\s*</script>", source, re.S)
+    match = re.search(r"<script>\s*(.*?)\s*</script>", source, re.S)
     assert match, "Calls page inline script not found"
     script = match.group(1)
 
@@ -57,12 +57,13 @@ def _render_call(row):
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
         try:
-            page.set_content(html)
+            payload = json.dumps({"opportunities": [row], "count": 1})
             page.add_init_script(
                 "window.fetch = async () => ({ok:true, json: async () => "
-                + json.dumps({"opportunities": [row], "count": 1})
+                + payload
                 + "});"
             )
+            page.set_content(html)
             page.add_script_tag(content=script)
             page.locator(".call-card").wait_for()
             return page.locator(".call-card").inner_text()
