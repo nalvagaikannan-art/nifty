@@ -90,13 +90,32 @@
         ? '<p class="calls-muted"><strong>Bullish view · Option-selling risk.</strong> '
           + 'Premium receipt does not remove downside or loss risk.</p>'
         : "";
+      const premium = contract && typeof contract === "object" ? contract : {};
+      const priceLevels = row.evidence?.price_levels && typeof row.evidence.price_levels === "object"
+        ? row.evidence.price_levels : {};
+      const entryPrice = premium.entry_price;
+      const stopPrice = premium.sl;
+      const targetPrice = premium.t1 ?? premium.t2 ?? premium.t3;
+      const fmtPrice = value => Number.isFinite(Number(value)) && value !== null && value !== ""
+        ? "₹" + Number(value).toFixed(2) : "Not recorded";
+      const hasPremiumLevels = [entryPrice, stopPrice, targetPrice].every(
+        value => Number.isFinite(Number(value)) && value !== null && value !== ""
+      );
+      const underlyingZone = priceLevels.entry_zone && typeof priceLevels.entry_zone === "object"
+        ? priceLevels.entry_zone : {};
+      const hasUnderlyingLevels = [underlyingZone.low, underlyingZone.high,
+        priceLevels.stop_loss, priceLevels.target_1].every(
+          value => Number.isFinite(Number(value)) && value !== null && value !== ""
+        );
       const levels = `<div class="call-levels">
-        <div class="call-level">Option Premium Entry<br>Not captured</div>
-        <div class="call-level">Option Premium SL<br>Not captured</div>
-        <div class="call-level">Option Premium Target<br>Not captured</div>
+        <div class="call-level">Option Premium Entry<br>${hasPremiumLevels ? esc(fmtPrice(entryPrice)) : "Not recorded"}</div>
+        <div class="call-level">Option Premium SL<br>${hasPremiumLevels ? esc(fmtPrice(stopPrice)) : "Not recorded"}</div>
+        <div class="call-level">Option Premium Target<br>${hasPremiumLevels ? esc(fmtPrice(targetPrice)) : "Not recorded"}</div>
       </div>
       <p class="calls-muted">Contract: ${esc(contractText)}</p>
-      <p class="calls-muted">Underlying spot levels மற்றும் option premium levels வேறுபட்டவை. Premium levels Ledger-ல் capture செய்யப்படவில்லை.</p>`;
+      ${hasUnderlyingLevels ? `<p class="calls-muted">Underlying index levels (not option premium): Entry ${esc(fmtPrice(underlyingZone.low))}–${esc(fmtPrice(underlyingZone.high))} · SL ${esc(fmtPrice(priceLevels.stop_loss))} · T1 ${esc(fmtPrice(priceLevels.target_1))}</p>` : ""}
+      ${!hasPremiumLevels ? '<p class="calls-muted">Option premium Entry/SL/Target values are not recorded for this observation. Underlying index levels must not be treated as option premium prices.</p>' : ""}
+      <p class="calls-muted">Reason: ${esc(row.risk_reason || "No risk explanation recorded.")}</p>`;
       card.innerHTML = `
         <div class="call-top"><strong>${esc(row.symbol)}</strong><span class="call-state">${esc(segment)}</span></div>
         <p><strong>${esc(state)}</strong> · ${esc(row.action)}</p>
