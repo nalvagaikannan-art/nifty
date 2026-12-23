@@ -40,3 +40,17 @@ def test_analyzer_retains_existing_risk_approval_guard():
     assert "analysisRiskApproved(d)" in source
     assert "d.fresh_entry_allowed === true" in source
     assert "effectiveBest === 'WAIT'" in source
+
+
+def test_dashboard_signal_board_displays_option_entry_stop_targets_and_reason():
+    source = read_template("dashboard.html")
+    assert "stopText = premiumPrice(pick.sl)" in source
+    assert "target1Text = premiumPrice(pick.t1)" in source
+    assert "target2Text = premiumPrice(pick.t2)" in source
+    assert "target3Text = premiumPrice(pick.t3)" in source
+    assert "priceRow('Option Premium Entry', r.entryText)" in source
+    assert "priceRow('Option Premium SL', r.stopText)" in source
+    assert "priceRow('Option Premium T1', r.target1Text)" in source
+    assert "Reason: ' +" in source
+    assert "opportunity_entry_reason" in source
+    assert "PAPER_ENTRY_ALLOWED" in source
