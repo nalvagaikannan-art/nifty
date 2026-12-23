@@ -142,3 +142,16 @@ async def test_sdk_boundary_does_not_cooldown_successful_response_with_rate_limi
 
     assert response["status"] is True
     assert session._rate_limit_cooldown_until == 0.0
+
+
+@pytest.mark.parametrize(
+    "message, expected",
+    [
+        ("Access denied because of exceeding access rate", True),
+        ("Access denied: invalid token", False),
+        ("Access denied by account permissions", False),
+    ],
+)
+def test_rate_limit_matcher_requires_specific_access_denied_message(message, expected):
+    session = AngelOneSession()
+    assert session._is_rate_limit_error(message) is expected
