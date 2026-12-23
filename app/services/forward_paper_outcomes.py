@@ -999,16 +999,19 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
                         stats["pending_rows"] += 1
                         continue
 
-                    final_status = await _grade_matured_horizon(
-                        session,
-                        ledger_row,
-                        outcome,
-                        event_ts,
-                        target_ts,
-                        close_utc,
-                        now_utc,
-                        sample_end=sample_end,
-                    )
+                    # Keep newly-created/dirty outcome rows pending in memory
+                    # while the potentially large quote-history reads execute.
+                    with session.no_autoflush:
+                        final_status = await _grade_matured_horizon(
+                            session,
+                            ledger_row,
+                            outcome,
+                            event_ts,
+                            target_ts,
+                            close_utc,
+                            now_utc,
+                            sample_end=sample_end,
+                        )
                     stats["matured_rows"] += 1
                     if not was_created:
                         stats["outcome_rows_updated"] += 1
@@ -1169,17 +1172,20 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
                         stats["pending_rows"] += 1
                         continue
 
-                    final_status = await _grade_matured_horizon(
-                        session,
-                        ledger_row,
-                        outcome,
-                        event_ts,
-                        target_ts,
-                        close_utc,
-                        now_utc,
-                        sample_end=sample_end,
-                        entry_classification="CONFIRMED_SHADOW",
-                    )
+                    # Keep newly-created/dirty outcome rows pending in memory
+                    # while the potentially large quote-history reads execute.
+                    with session.no_autoflush:
+                        final_status = await _grade_matured_horizon(
+                            session,
+                            ledger_row,
+                            outcome,
+                            event_ts,
+                            target_ts,
+                            close_utc,
+                            now_utc,
+                            sample_end=sample_end,
+                            entry_classification="CONFIRMED_SHADOW",
+                        )
                     stats["matured_rows"] += 1
                     if not was_created:
                         stats["outcome_rows_updated"] += 1
