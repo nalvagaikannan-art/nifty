@@ -468,7 +468,8 @@ async def test_candidate_outcomes_commit_in_bounded_candidate_chunks(candidate_s
 
     assert stats["opportunities_seen"] == 11
     assert stats["outcomes_created"] == 55
-    assert stats["transactions_committed"] == 2
+    # Two creation commits plus six grading commits for 55 outcomes.
+    assert stats["transactions_committed"] == 8
 
     async with candidate_session() as db:
         count = await db.scalar(
