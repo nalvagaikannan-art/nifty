@@ -652,7 +652,9 @@ async def test_postgres_candidate_workers_skip_rows_locked_by_another_worker(mon
             timeout=10,
         )
         assert second_stats["outcomes_graded"] == 0
-        assert second_stats["transactions_committed"] == 0
+        # Phase 1 commits its read-only candidate scan transaction even when
+        # every horizon already exists; no grading transaction is committed.
+        assert second_stats["transactions_committed"] == 1
 
         release_grading.set()
         first_stats = await asyncio.wait_for(first_task, timeout=15)
