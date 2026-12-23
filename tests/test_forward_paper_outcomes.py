@@ -895,3 +895,99 @@ async def test_sampled_sl_window_is_capped_at_derivatives_close(outcome_session)
         assert barrier["status"] == "UNAVAILABLE"
         assert barrier["reason"] == "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
         assert outcome.details["sampled_sl_window_end"] == close.isoformat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("processor_name", "outcome_model"),
+    [
+        ("process_forward_paper_outcomes", ForwardPaperOutcome),
+        ("process_shadow_paper_outcomes", ShadowPaperOutcome),
+    ],
+)
+async def test_paper_outcome_processors_commit_in_bounded_ledger_chunks(
+    outcome_session, processor_name, outcome_model
+):
+    event = datetime(2026, 10, 27, 4, 0)
+    async with outcome_session() as session:
+        for index in range(11):
+            session.add(
+                _entry_row(
+                    "NIFTY",
+                    "BUY CE",
+                    "CONFIRMED_CALL",
+                    event + timedelta(minutes=index),
+                )
+            )
+        await session.commit()
+
+    processor = getattr(outcomes, processor_name)
+    result = await processor(now=event + timedelta(hours=3))
+
+    assert result["ledger_rows_seen"] == 11
+    assert result["outcome_rows_created"] == 55
+    assert result["transactions_committed"] == 2
+
+    async with outcome_session() as session:
+        count = await session.scalar(
+            select(__import__("sqlalchemy").func.count())
+            .select_from(outcome_model)
+        )
+    assert count == 55
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("processor_name", "outcome_table"),
+    [
+        ("process_forward_paper_outcomes", "forward_paper_outcomes"),
+        ("process_shadow_paper_outcomes", "shadow_paper_outcomes"),
+    ],
+)
+async def test_quote_reads_do_not_autoflush_new_outcomes(
+    outcome_session, monkeypatch, processor_name, outcome_table
+):
+    from sqlalchemy import event
+
+    event_ts = datetime(2026, 10, 27, 4, 0)
+    async with outcome_session() as session:
+        session.add(
+            _entry_row(
+                "NIFTY",
+                "BUY CE",
+                "CONFIRMED_CALL",
+                event_ts,
+            )
+        )
+        await session.commit()
+
+    engine = outcome_session.kw["bind"]
+    statements = []
+
+    def record_statement(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        normalized = statement.strip().upper()
+        if normalized.startswith("SELECT") and "OPTION_QUOTE_HISTORY" in normalized:
+            statements.append("quote_select")
+        elif normalized.startswith(("INSERT", "UPDATE")) and outcome_table.upper() in normalized:
+            statements.append("outcome_write")
+
+    async def fake_grade(
+        session, ledger_row, outcome, event_ts, target_ts, close_utc,
+        now_utc, sample_end, entry_classification="FRESH_ENTRY_ALLOWED",
+    ):
+        outcome.status = "matured"
+        await session.execute(select(OptionQuoteHistory).limit(1))
+        return "matured"
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record_statement)
+    monkeypatch.setattr(outcomes, "_grade_matured_horizon", fake_grade)
+    try:
+        processor = getattr(outcomes, processor_name)
+        await processor(now=event_ts + timedelta(hours=3))
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record_statement)
+
+    assert "quote_select" in statements
+    assert "outcome_write" in statements
+    assert statements.index("quote_select") < statements.index("outcome_write")
