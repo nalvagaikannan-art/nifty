@@ -329,6 +329,20 @@ async def _grade_outcome(db, outcome, now):
         outcome.status_reason = "no_valid_same_contract_same_source_target_quote"
     return True
 
+def _locked_pending_outcomes_stmt(limit=MAX_CANDIDATES_PER_TRANSACTION):
+    """Select one transaction-sized pending batch without worker overlap."""
+    return (
+        select(CandidateForwardOutcome)
+        .where(CandidateForwardOutcome.status == "pending")
+        .order_by(
+            CandidateForwardOutcome.target_timestamp.asc(),
+            CandidateForwardOutcome.id.asc(),
+        )
+        .limit(max(1, min(int(limit), MAX_CANDIDATES_PER_TRANSACTION)))
+        .with_for_update(skip_locked=True)
+    )
+
+
 async def process_candidate_forward_outcomes(
     *, now=None, limit=MAX_CANDIDATES_PER_PASS
 ):
@@ -415,14 +429,7 @@ async def process_candidate_forward_outcomes(
         # and committing every ten rows would release locks for rows that have
         # not yet been graded, allowing another scheduler worker to race them.
         pending_outcomes_result = await db.execute(
-            select(CandidateForwardOutcome)
-            .where(CandidateForwardOutcome.status == "pending")
-            .order_by(
-                CandidateForwardOutcome.target_timestamp.asc(),
-                CandidateForwardOutcome.id.asc(),
-            )
-            .limit(MAX_CANDIDATES_PER_TRANSACTION)
-            .with_for_update(skip_locked=True)
+            _locked_pending_outcomes_stmt()
         )
         pending_outcomes = pending_outcomes_result.scalars().all()
 
