@@ -449,3 +449,28 @@ async def test_wait_spot_quote_after_cash_close_is_excluded(
         )
         assert outcome.spot_target_price == 25050.0
         assert outcome.spot_return_pct == pytest.approx(0.2)
+
+
+@pytest.mark.asyncio
+async def test_candidate_outcomes_commit_in_bounded_candidate_chunks(candidate_session):
+    async with candidate_session() as db:
+        for index in range(11):
+            row = await _add_candidate(db, action="WAIT")
+            row.timestamp = _event_time() + timedelta(minutes=index)
+            row.event_key = f"test:WAIT:{row.timestamp.isoformat()}"
+        await db.commit()
+
+    stats = await candidate_outcomes.process_candidate_forward_outcomes(
+        now=_event_time() + timedelta(hours=2)
+    )
+
+    assert stats["opportunities_seen"] == 11
+    assert stats["outcomes_created"] == 55
+    assert stats["transactions_committed"] == 2
+
+    async with candidate_session() as db:
+        count = await db.scalar(
+            select(func.count()).select_from(CandidateForwardOutcome)
+        )
+
+    assert count == 55
