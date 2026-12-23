@@ -130,4 +130,4 @@ def test_calls_browser_skips_non_positive_premium_targets():
 
     assert "Option Premium Target" in rendered
     assert "₹130.00" in rendered
-\n
+
