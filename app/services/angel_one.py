@@ -2229,10 +2229,12 @@ class AngelOneSession:
             f"tokens={len(tokens)}, spot={spot}, use_sdk={use_sdk}"
         )
         if not use_sdk:
-            logger.warning(
-                "Angel One SDK does not have getMarketData method — "
-                "will try REST fallback which may fail with 'Invalid Token'. "
-                "Fix: pip install --upgrade smartapi-python (in requirements.txt)"
+            # The raw REST fallback has no supported, verified auth-header
+            # implementation. Fail closed instead of issuing an unauthenticated
+            # request or relying on a missing _quote_headers helper.
+            raise AngelOneError(
+                "Option-chain quotes unavailable: installed SmartAPI SDK "
+                "does not expose getMarketData; REST fallback is disabled"
             )
 
         quotes: Dict[str, Dict] = {}
@@ -2241,95 +2243,56 @@ class AngelOneSession:
                 batch = tokens[i:i + 50]
 
                 await self._throttle(call_name=f"option_chain_quotes:{sym}:batch{i // 50 + 1}")
-                if use_sdk:
-                    # Prefer the SDK's own getMarketData() over a hand-rolled
-                    # REST call — get_ltp() above already proves this
-                    # SmartConnect instance's auth works via the SDK, but our
-                    # own manually-built Authorization/X-PrivateKey headers
-                    # got "Invalid Token" from the raw REST endpoint. Letting
-                    # the SDK manage its own auth avoids that mismatch.
-                    try:
-                        # Keep the original SmartConnect object so recovery can detect
-                        # whether another coroutine already recovered the session.
-                        failed_obj = self._obj
-                        body = await self._run_sdk_call(
-                    "getMarketData",
-                            mode="FULL", exchangeTokens={derivative_exchange: batch}
-                        )
-                    except Exception as e:
-                        if self._is_rate_limit_error(e):
-                            self._record_rate_limit(
-                                f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
-                            )
-                            raise AngelOneError(
-                                f"Angel One rate limit for option-chain quotes: {e}"
-                            )
-                        if not self._is_invalid_token(e):
-                            raise AngelOneError(
-                                f"SDK getMarketData failed: {e}"
-                            )
-
-                        logger.warning(
-                            "Angel One Invalid Token on option-chain batch %s "
-                            "for %s; recovering session",
-                            i // 50 + 1,
-                            sym,
-                        )
-
-                        if not await self._recover_invalid_token(
-                            failed_obj=failed_obj
-                        ):
-                            raise AngelOneError(
-                                "Option-chain quote fetch failed: "
-                                "Invalid Token and session recovery failed"
-                            )
-
-                        try:
-                            await self._throttle(
-                                call_name=f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
-                            )
-                            body = await self._run_sdk_call(
-                    "getMarketData",
-                                mode="FULL", exchangeTokens={derivative_exchange: batch}
-                            )
-                        except Exception as retry_error:
-                            if self._is_rate_limit_error(retry_error):
-                                self._record_rate_limit(
-                                    f"option_chain_quotes:{sym}:batch{i // 50 + 1}:retry"
-                                )
-                            raise AngelOneError(
-                                "Option-chain quote fetch failed after "
-                                f"session recovery: {retry_error}"
-                            )
-                else:
-                    # FIX (2026-08-20): REST fallback-ல் explicit WARNING —
-                    # இது "Invalid Token" error-உடன் fail ஆகும்.
-                    # getMarketData SDK method இல்லன்னா இங்கே வரும்.
-                    logger.warning(
-                        f"Angel One REST quote fallback for batch {i//50 + 1} "
-                        f"({len(batch)} tokens) — likely to fail with 'Invalid Token'. "
-                        f"Check logs below for exact error."
+                try:
+                    # Keep the original SmartConnect object so recovery can detect
+                    # whether another coroutine already recovered the session.
+                    failed_obj = self._obj
+                    body = await self._run_sdk_call(
+                        "getMarketData",
+                        mode="FULL", exchangeTokens={derivative_exchange: batch}
                     )
-                    resp = await client.post(
-                        self.QUOTE_URL,
-                        headers=self._quote_headers(),
-                        json={"mode": "FULL", "exchangeTokens": {derivative_exchange: batch}},
-                    )
-                    if resp.status_code == 429:
+                except Exception as e:
+                    if self._is_rate_limit_error(e):
                         self._record_rate_limit(
-                            f"option_chain_quotes:{sym}:batch{i // 50 + 1}:http429"
+                            f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
                         )
                         raise AngelOneError(
-                            "Angel One rate limit for option-chain REST fallback: HTTP 429"
+                            f"Angel One rate limit for option-chain quotes: {e}"
                         )
-                    body = resp.json() if resp.content else {}
-                    # REST response log — exact error visible in logs
-                    if isinstance(body, dict) and body.get("status") is False:
-                        logger.error(
-                            f"Angel One REST quote error: "
-                            f"status={body.get('status')}, "
-                            f"message={body.get('message')!r}, "
-                            f"errorcode={body.get('errorcode')!r}"
+                    if not self._is_invalid_token(e):
+                        raise AngelOneError(
+                            f"SDK getMarketData failed: {e}"
+                        )
+
+                    logger.warning(
+                        "Angel One Invalid Token on option-chain batch %s "
+                        "for %s; recovering session",
+                        i // 50 + 1,
+                        sym,
+                    )
+
+                    if not await self._recover_invalid_token(failed_obj=failed_obj):
+                        raise AngelOneError(
+                            "Option-chain quote fetch failed: "
+                            "Invalid Token and session recovery failed"
+                        )
+
+                    try:
+                        await self._throttle(
+                            call_name=f"option_chain_quotes:{sym}:batch{i // 50 + 1}"
+                        )
+                        body = await self._run_sdk_call(
+                            "getMarketData",
+                            mode="FULL", exchangeTokens={derivative_exchange: batch}
+                        )
+                    except Exception as retry_error:
+                        if self._is_rate_limit_error(retry_error):
+                            self._record_rate_limit(
+                                f"option_chain_quotes:{sym}:batch{i // 50 + 1}:retry"
+                            )
+                        raise AngelOneError(
+                            "Option-chain quote fetch failed after "
+                            f"session recovery: {retry_error}"
                         )
 
                 if not isinstance(body, dict) or not body:
