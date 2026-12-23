@@ -329,6 +329,20 @@ async def _grade_outcome(db, outcome, now):
         outcome.status_reason = "no_valid_same_contract_same_source_target_quote"
     return True
 
+def _locked_pending_outcomes_stmt(limit=MAX_CANDIDATES_PER_TRANSACTION):
+    """Select one transaction-sized pending batch without worker overlap."""
+    return (
+        select(CandidateForwardOutcome)
+        .where(CandidateForwardOutcome.status == "pending")
+        .order_by(
+            CandidateForwardOutcome.target_timestamp.asc(),
+            CandidateForwardOutcome.id.asc(),
+        )
+        .limit(max(1, min(int(limit), MAX_CANDIDATES_PER_TRANSACTION)))
+        .with_for_update(skip_locked=True)
+    )
+
+
 async def process_candidate_forward_outcomes(
     *, now=None, limit=MAX_CANDIDATES_PER_PASS
 ):
@@ -411,32 +425,31 @@ async def process_candidate_forward_outcomes(
 
         # Phase 2: read pending outcomes and their market observations, then
         # flush graded state only after the quote reads for each small chunk.
-        pending_outcomes_result = await db.execute(
-            select(CandidateForwardOutcome)
-            .where(CandidateForwardOutcome.status == "pending")
-            .order_by(
-                CandidateForwardOutcome.target_timestamp.asc(),
-                CandidateForwardOutcome.id.asc(),
+        # Fetch and commit one locked transaction-sized batch at a time.
+        # Never hold locks for rows that will be processed after a commit.
+        while True:
+            pending_outcomes_result = await db.execute(
+                _locked_pending_outcomes_stmt()
             )
-            .limit(batch_limit * len(OUTCOME_HORIZONS_MINUTES))
-        )
-        pending_outcomes = pending_outcomes_result.scalars().all()
+            pending_outcomes = pending_outcomes_result.scalars().all()
+            if not pending_outcomes:
+                break
 
-        graded_in_transaction = 0
-        for outcome in pending_outcomes:
-            with db.no_autoflush:
-                graded = await _grade_outcome(db, outcome, now)
-            if graded:
-                stats["outcomes_graded"] += 1
-                graded_in_transaction += 1
+            graded_in_batch = 0
+            for outcome in pending_outcomes:
+                with db.no_autoflush:
+                    graded = await _grade_outcome(db, outcome, now)
+                if graded:
+                    stats["outcomes_graded"] += 1
+                    graded_in_batch += 1
 
-            if graded_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+            if graded_in_batch:
                 await db.commit()
                 stats["transactions_committed"] += 1
-                graded_in_transaction = 0
 
-        if graded_in_transaction:
-            await db.commit()
-            stats["transactions_committed"] += 1
+            # Pending rows are ordered by target time. If this oldest batch
+            # contains an immature row, later rows cannot be mature yet.
+            if graded_in_batch < len(pending_outcomes):
+                break
 
     return stats
