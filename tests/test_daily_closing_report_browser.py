@@ -12,13 +12,13 @@ JQUERY = ROOT / "node_modules/jquery/dist/jquery.min.js"
 
 def _report_loader():
     source = TEMPLATE.read_text(encoding="utf-8")
-    script_match = re.search(r"<script>\\s*(.*?)\\s*</script>", source, re.S)
+    script_match = re.search(r"<script>\s*(.*?)\s*</script>", source, re.S)
     assert script_match, "Accuracy page inline script not found"
     script = script_match.group(1)
     marker = "function loadDailyClosingReport() {"
     assert marker in script, "Daily Closing Report loader not found"
-    loader = script.split(marker, 1)[1].split("\\n}\\n\\n$(document).ready", 1)[0]
-    return marker + loader + "\\n}"
+    loader = script.split(marker, 1)[1].split("\n}\n\n$(document).ready", 1)[0]
+    return marker + loader + "\n}"
 
 
 def _render_report(payload):
