@@ -52,6 +52,15 @@
         </div>
     </div>
 
+
+
+    <section class="card glass acc-block" id="daily-closing-report" style="margin:1rem 0;">
+        <h3>📘 Daily Closing Report — Paper Observation</h3>
+        <div class="sub">NSE session முடிந்த பின் சேமிக்கப்படும் அறிக்கை. இது live CALL அல்ல; broker order எதுவும் செய்யாது.</div>
+        <div id="daily-closing-report-status" style="margin-top:.6rem;">Latest report loading...</div>
+        <div id="daily-closing-report-content" style="display:none;margin-top:.75rem;"></div>
+    </section>
+
     <div id="signal-status" class="card glass" style="margin-bottom:1rem;">Loading signal accuracy...</div>
 
     <div class="card glass acc-block" id="persistence-block">
@@ -352,6 +361,7 @@ function loadFnoAccuracySymbols() {
 $(document).ready(function() {
     loadFnoAccuracySymbols();
     loadAll();
+    loadDailyClosingReport();
     $('#symbol-select').on('change', function() { currentSymbol = $(this).val(); loadAll(); });
     $('#days-select').on('change', function() { currentDays = parseInt($(this).val(), 10); loadAll(); });
 });
