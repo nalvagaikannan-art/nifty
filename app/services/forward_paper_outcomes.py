@@ -4,11 +4,13 @@ This module records observations only. It never places, simulates, or journals
 broker orders. It deliberately leaves DailySignalLedger.outcome untouched.
 """
 import math
+from contextlib import asynccontextmanager
 from collections import defaultdict
 from datetime import datetime, time as dt_time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.models import (
@@ -41,6 +43,53 @@ _FINAL_STATUSES = {
     "session_unavailable",
     "invalid_event_timestamp",
 }
+
+
+
+# Distinct PostgreSQL session-level locks serialize each complete scheduler pass.
+# The connection is pinned for the full pass so commits between 10-row chunks
+# do not release the advisory lock.
+_FORWARD_OUTCOME_LOCK_KEY = 5640281457000000001
+_SHADOW_OUTCOME_LOCK_KEY = 5640281457000000002
+
+
+@asynccontextmanager
+async def _outcome_worker_session(lock_key):
+    """Yield a session protected by a PostgreSQL lock for the whole run.
+
+    SQLite keeps its existing single-process behavior; PostgreSQL workers use
+    a session-level advisory lock held on a pinned connection across commits.
+    """
+    factory = AsyncSessionLocal
+    bind = getattr(factory, "kw", {}).get("bind")
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        async with factory() as session:
+            yield session, True
+        return
+
+    async with bind.connect() as connection:
+        acquired = bool(await connection.scalar(
+            text("SELECT pg_try_advisory_lock(:lock_key)"),
+            {"lock_key": lock_key},
+        ))
+        await connection.commit()
+        if not acquired:
+            yield None, False
+            return
+
+        try:
+            async with AsyncSession(
+                bind=connection, expire_on_commit=False
+            ) as session:
+                yield session, True
+        finally:
+            unlocked = await connection.scalar(
+                text("SELECT pg_advisory_unlock(:lock_key)"),
+                {"lock_key": lock_key},
+            )
+            await connection.commit()
+            if not unlocked:
+                raise RuntimeError("PostgreSQL outcome scheduler lock was not released")
 
 
 def _positive(value):
@@ -879,9 +928,13 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
         "session_unavailable_rows": 0,
         "legacy_pending_entries": 0,
         "transactions_committed": 0,
+        "scheduler_lock_skipped": False,
     }
 
-    async with AsyncSessionLocal() as session:
+    async with _outcome_worker_session(_FORWARD_OUTCOME_LOCK_KEY) as (session, lock_acquired):
+        if not lock_acquired:
+            stats["scheduler_lock_skipped"] = True
+            return stats
         ledger_rows = (await session.execute(stmt)).scalars().all()
         stats["ledger_rows_seen"] = len(ledger_rows)
         ledger_ids = [row.id for row in ledger_rows if row.id is not None]
@@ -1022,7 +1075,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
                 await session.commit()
                 stats["transactions_committed"] += 1
 
-    return stats
+        return stats
 
 
 async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROWS):
@@ -1050,9 +1103,13 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
         "session_unavailable_rows": 0,
         "legacy_pending_entries": 0,
         "transactions_committed": 0,
+        "scheduler_lock_skipped": False,
     }
 
-    async with AsyncSessionLocal() as session:
+    async with _outcome_worker_session(_SHADOW_OUTCOME_LOCK_KEY) as (session, lock_acquired):
+        if not lock_acquired:
+            stats["scheduler_lock_skipped"] = True
+            return stats
         ledger_rows = (await session.execute(stmt)).scalars().all()
         stats["ledger_rows_seen"] = len(ledger_rows)
         ledger_ids = [row.id for row in ledger_rows if row.id is not None]
@@ -1196,4 +1253,4 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
                 await session.commit()
                 stats["transactions_committed"] += 1
 
-    return stats
+        return stats
