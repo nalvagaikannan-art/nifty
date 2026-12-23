@@ -1653,8 +1653,18 @@ function ltRenderAllSignalBoard(results){
 
     var contract = type ? 'Contract unavailable' : 'No entry recommendation';
     var ltpText = 'Not available';
-    var entryText = '--';
+    var entryText = 'Not recorded';
+    var stopText = 'Not recorded';
+    var target1Text = 'Not recorded';
+    var target2Text = 'Not recorded';
+    var target3Text = 'Not recorded';
     var expiryText = 'No contract selected';
+
+    function premiumPrice(value){
+      var n = Number(value);
+      return value !== null && value !== '' && Number.isFinite(n) && n > 0
+        ? String.fromCharCode(8377) + fmtN(n, 2) : 'Not recorded';
+    }
 
     if(pick){
       var strike = Number(pick.strike);
@@ -1667,11 +1677,17 @@ function ltRenderAllSignalBoard(results){
         ? String.fromCharCode(8377) + fmtN(ltp, 2)
         : 'Not available';
 
-      var entry = Number(pick.entry_price);
-      entryText = Number.isFinite(entry) && entry > 0
-        ? String.fromCharCode(8377) + fmtN(entry, 2) : '--';
+      entryText = premiumPrice(pick.entry_price);
+      stopText = premiumPrice(pick.sl);
+      target1Text = premiumPrice(pick.t1);
+      target2Text = premiumPrice(pick.t2);
+      target3Text = premiumPrice(pick.t3);
     }
 
+    var entryReason = String(
+      d.opportunity_entry_reason || d.signal_lifecycle_reason ||
+      d.strategy_reason || d.reason || 'No explanation recorded'
+    );
     var spotTime = d.spot_observed_at || '';
     var analysisTime = d.market_snapshot_timestamp || d.timestamp || '';
 
@@ -1687,6 +1703,11 @@ function ltRenderAllSignalBoard(results){
       contract:contract,
       ltpText:ltpText,
       entryText:entryText,
+      stopText:stopText,
+      target1Text:target1Text,
+      target2Text:target2Text,
+      target3Text:target3Text,
+      reasonText:entryReason,
       expiryText:expiryText,
       spotTimeText:spotTime ? ltFormatTimestampIST(spotTime) : 'Not available',
       analysisTimeText:analysisTime ? ltFormatTimestampIST(analysisTime) : 'Not available',
@@ -1752,10 +1773,16 @@ function ltRenderAllSignalBoard(results){
         priceRow(r.closed ? 'Spot (last known)' : 'Spot', r.spotText) +
         priceRow('Option', r.contract) +
         priceRow('Option LTP', r.ltpText) +
-        priceRow('Entry Estimate', r.entryText) +
+        priceRow('Option Premium Entry', r.entryText) +
+        priceRow('Option Premium SL', r.stopText) +
+        priceRow('Option Premium T1', r.target1Text) +
+        priceRow('Option Premium T2', r.target2Text) +
+        priceRow('Option Premium T3', r.target3Text) +
         priceRow('Expiry', r.expiryText) +
         priceRow('Spot observed (IST)', r.spotTimeText) +
       '</div>' +
+      '<div class="lt-all-signal-price-foot">Reason: ' +
+        ltEsc(r.reasonText) + '</div>' +
       '<div class="lt-all-signal-price-foot">Analysis updated (IST): ' +
         ltEsc(r.analysisTimeText) + '</div>' +
       (r.ledgerEventId
