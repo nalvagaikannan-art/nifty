@@ -239,9 +239,6 @@ def test_unassessed_opportunity_is_not_displayed_as_entry_approval(browser_page)
     row = page.locator("#opportunity-rows tr").first
     assert "NOT ASSESSED" in row.locator("td").nth(6).inner_text()
     assert "Entry Risk Authority not run" in row.locator("td").nth(6).inner_text()
-    assert "NOT ASSESSED" in page.locator(".card").filter(
-        has=page.locator("#opportunity-rows")
-    ).inner_text()
 
 
 def test_market_closed_fallback_is_labelled_historical(browser_page):
@@ -273,3 +270,5 @@ def test_call_tracker_intro_requires_v2_entry_risk_authority():
     assert "metadata version 2" in template
     assert "Entry Risk Authority approval" in template
     assert "Version 1 பதிவுகள் legacy" in template
+    assert "NOT ASSESSED" in template
+    assert "அது அனுமதி அல்ல" in template
