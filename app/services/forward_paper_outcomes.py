@@ -30,6 +30,7 @@ OUTCOME_HORIZONS_MINUTES = (5, 10, 15, 30, 60)
 SPOT_TOLERANCE_MINUTES = 10
 OPTION_TOLERANCE_MINUTES = 10
 MAX_LEDGER_ROWS = 2000
+MAX_LEDGER_ROWS_PER_TRANSACTION = 10
 MAX_QUOTES_PER_CONTRACT = 20000
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -877,6 +878,7 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
         "matured_rows": 0,
         "session_unavailable_rows": 0,
         "legacy_pending_entries": 0,
+        "transactions_committed": 0,
     }
 
     async with AsyncSessionLocal() as session:
@@ -900,117 +902,122 @@ async def process_forward_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_RO
         }
         existing_by_ledger_id = _group_existing_outcomes(existing_rows)
 
-        changed = False
-
-        # Oldest first helps a bounded batch make progress through the history.
-        # Existing pending outcomes are graded even when their source ledger
-        # row is legacy/unapproved; only approved V2 rows may create new ones.
-        for ledger_row in reversed(ledger_rows):
-            eligible = _eligible(ledger_row)
-            existing_for_entry = existing_by_ledger_id.get(
-                ledger_row.id, ()
-            )
-
-            if not eligible and not existing_for_entry:
-                continue
-
-            if eligible:
-                stats["eligible_entries"] += 1
-            elif any(
-                item.status not in _FINAL_STATUSES
-                for item in existing_for_entry
-            ):
-                stats["legacy_pending_entries"] += 1
-
-            event_ts = _event_timestamp(ledger_row)
-            if event_ts is None:
-                continue
-
-            for horizon in OUTCOME_HORIZONS_MINUTES:
-                key = (ledger_row.id, horizon)
-                outcome = existing_by_key.get(key)
-                was_created = outcome is None
-
-                # Never backfill missing horizons for V1, denied, or otherwise
-                # unapproved rows. An already-existing pending row is still
-                # allowed through to the grading path below.
-                if was_created and not eligible:
-                    continue
-
-                if outcome is not None and outcome.status in _FINAL_STATUSES:
-                    stats["terminal_rows_skipped"] += 1
-                    continue
-
-                valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon, ledger_row
+        ledger_rows_oldest = list(reversed(ledger_rows))
+        for chunk_start in range(
+            0, len(ledger_rows_oldest), MAX_LEDGER_ROWS_PER_TRANSACTION
+        ):
+            changed = False
+            chunk = ledger_rows_oldest[
+                chunk_start:chunk_start + MAX_LEDGER_ROWS_PER_TRANSACTION
+            ]
+            for ledger_row in chunk:
+                eligible = _eligible(ledger_row)
+                existing_for_entry = existing_by_ledger_id.get(
+                    ledger_row.id, ()
                 )
 
-                if was_created:
-                    outcome = ForwardPaperOutcome(
-                        ledger_id=ledger_row.id,
-                        symbol=str(ledger_row.symbol or "").upper(),
-                        horizon_minutes=horizon,
-                        event_timestamp=event_ts,
-                        target_timestamp=target_ts,
-                        status="pending",
-                        status_reason="Waiting for the horizon observation window",
-                        details={
+                if not eligible and not existing_for_entry:
+                    continue
+
+                if eligible:
+                    stats["eligible_entries"] += 1
+                elif any(
+                    item.status not in _FINAL_STATUSES
+                    for item in existing_for_entry
+                ):
+                    stats["legacy_pending_entries"] += 1
+
+                event_ts = _event_timestamp(ledger_row)
+                if event_ts is None:
+                    continue
+
+                for horizon in OUTCOME_HORIZONS_MINUTES:
+                    key = (ledger_row.id, horizon)
+                    outcome = existing_by_key.get(key)
+                    was_created = outcome is None
+
+                    # Never backfill missing horizons for V1, denied, or otherwise
+                    # unapproved rows. An already-existing pending row is still
+                    # allowed through to the grading path below.
+                    if was_created and not eligible:
+                        continue
+
+                    if outcome is not None and outcome.status in _FINAL_STATUSES:
+                        stats["terminal_rows_skipped"] += 1
+                        continue
+
+                    valid, target_ts, close_utc, session_reason = _session_valid(
+                        event_ts, horizon, ledger_row
+                    )
+
+                    if was_created:
+                        outcome = ForwardPaperOutcome(
+                            ledger_id=ledger_row.id,
+                            symbol=str(ledger_row.symbol or "").upper(),
+                            horizon_minutes=horizon,
+                            event_timestamp=event_ts,
+                            target_timestamp=target_ts,
+                            status="pending",
+                            status_reason="Waiting for the horizon observation window",
+                            details={
+                                "schema_version": 1,
+                                "actual_trade": False,
+                                "state": "pending",
+                            },
+                        )
+                        session.add(outcome)
+                        existing_by_key[key] = outcome
+                        stats["outcome_rows_created"] += 1
+                        changed = True
+
+                    if not valid:
+                        outcome.status = "session_unavailable"
+                        outcome.status_reason = session_reason
+                        outcome.last_evaluated_at = now_utc
+                        outcome.details = {
                             "schema_version": 1,
                             "actual_trade": False,
-                            "state": "pending",
-                        },
-                    )
-                    session.add(outcome)
-                    existing_by_key[key] = outcome
-                    stats["outcome_rows_created"] += 1
-                    changed = True
+                            "reason": session_reason,
+                            "horizon_minutes": horizon,
+                            "target_timestamp": target_ts.isoformat(),
+                            "session_close_timestamp": close_utc.isoformat(),
+                        }
+                        stats["session_unavailable_rows"] += 1
+                        if not was_created:
+                            stats["outcome_rows_updated"] += 1
+                        changed = True
+                        continue
 
-                if not valid:
-                    outcome.status = "session_unavailable"
-                    outcome.status_reason = session_reason
-                    outcome.last_evaluated_at = now_utc
-                    outcome.details = {
-                        "schema_version": 1,
-                        "actual_trade": False,
-                        "reason": session_reason,
-                        "horizon_minutes": horizon,
-                        "target_timestamp": target_ts.isoformat(),
-                        "session_close_timestamp": close_utc.isoformat(),
-                    }
-                    stats["session_unavailable_rows"] += 1
+                    sample_end = min(
+                        target_ts + timedelta(minutes=max(
+                            SPOT_TOLERANCE_MINUTES, OPTION_TOLERANCE_MINUTES
+                        )),
+                        close_utc,
+                    )
+                    if now_utc < sample_end:
+                        # Do not repeatedly update already-pending rows.
+                        stats["pending_rows"] += 1
+                        continue
+
+                    final_status = await _grade_matured_horizon(
+                        session,
+                        ledger_row,
+                        outcome,
+                        event_ts,
+                        target_ts,
+                        close_utc,
+                        now_utc,
+                        sample_end=sample_end,
+                    )
+                    stats["matured_rows"] += 1
                     if not was_created:
                         stats["outcome_rows_updated"] += 1
                     changed = True
-                    continue
 
-                sample_end = min(
-                    target_ts + timedelta(minutes=max(
-                        SPOT_TOLERANCE_MINUTES, OPTION_TOLERANCE_MINUTES
-                    )),
-                    close_utc,
-                )
-                if now_utc < sample_end:
-                    # Do not repeatedly update already-pending rows.
-                    stats["pending_rows"] += 1
-                    continue
 
-                final_status = await _grade_matured_horizon(
-                    session,
-                    ledger_row,
-                    outcome,
-                    event_ts,
-                    target_ts,
-                    close_utc,
-                    now_utc,
-                    sample_end=sample_end,
-                )
-                stats["matured_rows"] += 1
-                if not was_created:
-                    stats["outcome_rows_updated"] += 1
-                changed = True
-
-        if changed:
-            await session.commit()
+            if changed:
+                await session.commit()
+                stats["transactions_committed"] += 1
 
     return stats
 
@@ -1039,6 +1046,7 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
         "matured_rows": 0,
         "session_unavailable_rows": 0,
         "legacy_pending_entries": 0,
+        "transactions_committed": 0,
     }
 
     async with AsyncSessionLocal() as session:
@@ -1061,120 +1069,125 @@ async def process_shadow_paper_outcomes(*, now=None, ledger_limit=MAX_LEDGER_ROW
             for item in existing_rows
         }
 
-        changed = False
-
-        # Oldest first helps a bounded batch make progress through the history.
-        # Existing pending outcomes are graded even when their source ledger
-        # row is legacy/unapproved; only approved V2 rows may create new ones.
-        for ledger_row in reversed(ledger_rows):
-            eligible = _shadow_eligible(ledger_row)
-            existing_for_entry = [
-                item for (ledger_id, _), item in existing_by_key.items()
-                if ledger_id == ledger_row.id
+        ledger_rows_oldest = list(reversed(ledger_rows))
+        for chunk_start in range(
+            0, len(ledger_rows_oldest), MAX_LEDGER_ROWS_PER_TRANSACTION
+        ):
+            changed = False
+            chunk = ledger_rows_oldest[
+                chunk_start:chunk_start + MAX_LEDGER_ROWS_PER_TRANSACTION
             ]
+            for ledger_row in chunk:
+                eligible = _shadow_eligible(ledger_row)
+                existing_for_entry = [
+                    item for (ledger_id, _), item in existing_by_key.items()
+                    if ledger_id == ledger_row.id
+                ]
 
-            if not eligible and not existing_for_entry:
-                continue
-
-            if eligible:
-                stats["eligible_entries"] += 1
-            elif any(
-                item.status not in _FINAL_STATUSES
-                for item in existing_for_entry
-            ):
-                stats["legacy_pending_entries"] += 1
-
-            event_ts = _event_timestamp(ledger_row)
-            if event_ts is None:
-                continue
-
-            for horizon in OUTCOME_HORIZONS_MINUTES:
-                key = (ledger_row.id, horizon)
-                outcome = existing_by_key.get(key)
-                was_created = outcome is None
-
-                # Never backfill missing horizons for V1, denied, or otherwise
-                # unapproved rows. An already-existing pending row is still
-                # allowed through to the grading path below.
-                if was_created and not eligible:
+                if not eligible and not existing_for_entry:
                     continue
 
-                if outcome is not None and outcome.status in _FINAL_STATUSES:
-                    stats["terminal_rows_skipped"] += 1
+                if eligible:
+                    stats["eligible_entries"] += 1
+                elif any(
+                    item.status not in _FINAL_STATUSES
+                    for item in existing_for_entry
+                ):
+                    stats["legacy_pending_entries"] += 1
+
+                event_ts = _event_timestamp(ledger_row)
+                if event_ts is None:
                     continue
 
-                valid, target_ts, close_utc, session_reason = _session_valid(
-                    event_ts, horizon, ledger_row
-                )
+                for horizon in OUTCOME_HORIZONS_MINUTES:
+                    key = (ledger_row.id, horizon)
+                    outcome = existing_by_key.get(key)
+                    was_created = outcome is None
 
-                if was_created:
-                    outcome = ShadowPaperOutcome(
-                        ledger_id=ledger_row.id,
-                        symbol=str(ledger_row.symbol or "").upper(),
-                        horizon_minutes=horizon,
-                        event_timestamp=event_ts,
-                        target_timestamp=target_ts,
-                        status="pending",
-                        status_reason="Waiting for the horizon observation window",
-                        details={
+                    # Never backfill missing horizons for V1, denied, or otherwise
+                    # unapproved rows. An already-existing pending row is still
+                    # allowed through to the grading path below.
+                    if was_created and not eligible:
+                        continue
+
+                    if outcome is not None and outcome.status in _FINAL_STATUSES:
+                        stats["terminal_rows_skipped"] += 1
+                        continue
+
+                    valid, target_ts, close_utc, session_reason = _session_valid(
+                        event_ts, horizon, ledger_row
+                    )
+
+                    if was_created:
+                        outcome = ShadowPaperOutcome(
+                            ledger_id=ledger_row.id,
+                            symbol=str(ledger_row.symbol or "").upper(),
+                            horizon_minutes=horizon,
+                            event_timestamp=event_ts,
+                            target_timestamp=target_ts,
+                            status="pending",
+                            status_reason="Waiting for the horizon observation window",
+                            details={
+                                "schema_version": 1,
+                                "actual_trade": False,
+                                "entry_classification": "CONFIRMED_SHADOW",
+                                "state": "pending",
+                            },
+                        )
+                        session.add(outcome)
+                        existing_by_key[key] = outcome
+                        stats["outcome_rows_created"] += 1
+                        changed = True
+
+                    if not valid:
+                        outcome.status = "session_unavailable"
+                        outcome.status_reason = session_reason
+                        outcome.last_evaluated_at = now_utc
+                        outcome.details = {
                             "schema_version": 1,
                             "actual_trade": False,
                             "entry_classification": "CONFIRMED_SHADOW",
-                            "state": "pending",
-                        },
-                    )
-                    session.add(outcome)
-                    existing_by_key[key] = outcome
-                    stats["outcome_rows_created"] += 1
-                    changed = True
+                            "reason": session_reason,
+                            "horizon_minutes": horizon,
+                            "target_timestamp": target_ts.isoformat(),
+                            "session_close_timestamp": close_utc.isoformat(),
+                        }
+                        stats["session_unavailable_rows"] += 1
+                        if not was_created:
+                            stats["outcome_rows_updated"] += 1
+                        changed = True
+                        continue
 
-                if not valid:
-                    outcome.status = "session_unavailable"
-                    outcome.status_reason = session_reason
-                    outcome.last_evaluated_at = now_utc
-                    outcome.details = {
-                        "schema_version": 1,
-                        "actual_trade": False,
-                        "entry_classification": "CONFIRMED_SHADOW",
-                        "reason": session_reason,
-                        "horizon_minutes": horizon,
-                        "target_timestamp": target_ts.isoformat(),
-                        "session_close_timestamp": close_utc.isoformat(),
-                    }
-                    stats["session_unavailable_rows"] += 1
+                    sample_end = min(
+                        target_ts + timedelta(minutes=max(
+                            SPOT_TOLERANCE_MINUTES, OPTION_TOLERANCE_MINUTES
+                        )),
+                        close_utc,
+                    )
+                    if now_utc < sample_end:
+                        # Do not repeatedly update already-pending rows.
+                        stats["pending_rows"] += 1
+                        continue
+
+                    final_status = await _grade_matured_horizon(
+                        session,
+                        ledger_row,
+                        outcome,
+                        event_ts,
+                        target_ts,
+                        close_utc,
+                        now_utc,
+                        sample_end=sample_end,
+                        entry_classification="CONFIRMED_SHADOW",
+                    )
+                    stats["matured_rows"] += 1
                     if not was_created:
                         stats["outcome_rows_updated"] += 1
                     changed = True
-                    continue
 
-                sample_end = min(
-                    target_ts + timedelta(minutes=max(
-                        SPOT_TOLERANCE_MINUTES, OPTION_TOLERANCE_MINUTES
-                    )),
-                    close_utc,
-                )
-                if now_utc < sample_end:
-                    # Do not repeatedly update already-pending rows.
-                    stats["pending_rows"] += 1
-                    continue
 
-                final_status = await _grade_matured_horizon(
-                    session,
-                    ledger_row,
-                    outcome,
-                    event_ts,
-                    target_ts,
-                    close_utc,
-                    now_utc,
-                    sample_end=sample_end,
-                    entry_classification="CONFIRMED_SHADOW",
-                )
-                stats["matured_rows"] += 1
-                if not was_created:
-                    stats["outcome_rows_updated"] += 1
-                changed = True
-
-        if changed:
-            await session.commit()
+            if changed:
+                await session.commit()
+                stats["transactions_committed"] += 1
 
     return stats
