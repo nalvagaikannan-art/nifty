@@ -395,7 +395,34 @@ class AngelOneSession:
         try:
             method = getattr(self._obj, method_name)
             self._last_sdk_call_start_ts = time.monotonic()
-            return await asyncio.to_thread(method, *args, **kwargs)
+            try:
+                result = await asyncio.to_thread(method, *args, **kwargs)
+            except Exception as exc:
+                # Apply the account-wide cooldown at the shared SDK boundary.
+                # Individual callers may intentionally swallow or translate
+                # broker errors (for example MCX quote helpers returning None);
+                # they must not accidentally skip cooldown for every other
+                # request sharing this SmartAPI session.
+                if self._is_rate_limit_error(exc):
+                    self._record_rate_limit(f"sdk:{method_name}")
+                raise
+
+            # SmartAPI sometimes returns rate-limit errors as ordinary JSON
+            # responses instead of raising. Detect only explicit failures so
+            # successful quote payloads are not mistaken for throttling.
+            if (
+                self._is_rate_limit_error(result)
+                and (
+                    isinstance(result, str)
+                    or (
+                        isinstance(result, dict)
+                        and result.get("status") is False
+                    )
+                )
+            ):
+                self._record_rate_limit(f"sdk:{method_name}")
+
+            return result
         finally:
             async with self._broker_io_condition:
                 self._broker_io_active = False
