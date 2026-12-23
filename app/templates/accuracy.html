@@ -358,6 +358,71 @@ function loadFnoAccuracySymbols() {
 }
 
 
+function loadDailyClosingReport() {
+    const status = $('#daily-closing-report-status');
+    const content = $('#daily-closing-report-content');
+    status.text('Latest report loading...');
+    content.empty().hide();
+
+    return $.getJSON('/api/accuracy/daily-closing-report/latest')
+        .done(function(response) {
+            if (!response || response.status !== 'available' || !response.report) {
+                status.text((response && response.message) || 'No saved daily closing report is available yet.');
+                return;
+            }
+
+            const report = response.report;
+            status.text('Report date (IST): ' + (response.report_date_ist || report.report_date_ist || '—') +
+                ' · Generated: ' + (report.generated_at_ist || '—'));
+
+            const symbols = report.symbols || {};
+            const table = $('<table>').addClass('acc-table');
+            const head = $('<tr>').append(
+                $('<th>').text('Index'),
+                $('<th>').text('Data status'),
+                $('<th>').text('Session rows'),
+                $('<th>').text('Ledger outcomes')
+            );
+            table.append($('<thead>').append(head));
+            const body = $('<tbody>');
+            ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX'].forEach(function(symbol) {
+                const item = symbols[symbol] || {};
+                const coverage = item.data_coverage || {};
+                const fresh = (item.ledger_performance || {}).fresh_entry_performance || {};
+                const outcomes = [
+                    'approved ' + Number(fresh.ledger_rows_fresh_entry_allowed || 0),
+                    'denied ' + Number(fresh.ledger_rows_fresh_entry_denied || 0),
+                    'HOLD ' + Number(fresh.ledger_rows_hold_existing_direction || 0)
+                ].join(' · ');
+                body.append($('<tr>').append(
+                    $('<td>').text(symbol),
+                    $('<td>').text(item.status || 'not available'),
+                    $('<td>').text(String(coverage.market_data_rows == null ? 0 : coverage.market_data_rows)),
+                    $('<td>').text(outcomes)
+                ));
+            });
+            table.append(body);
+            content.append(table);
+
+            const best = (report.historical_best_call || {}).best;
+            const bestPanel = $('<div>').addClass('sub').css('margin-top', '.75rem');
+            if (best) {
+                bestPanel.text('Historical best paper outcome: ' + best.symbol + ' ' + best.action +
+                    ' · net accuracy ' + best.net_accuracy_pct + '% · matured samples ' + best.sample_count + '. ' +
+                    'Historical matured outcomes only; not a current recommendation.');
+            } else {
+                bestPanel.text('Historical best paper outcome: insufficient matured samples. ' +
+                    'Historical matured outcomes only; not a current recommendation.');
+            }
+            content.append(bestPanel).show();
+        })
+        .fail(function(xhr) {
+            const detail = (xhr.responseJSON && xhr.responseJSON.detail) ||
+                (xhr.status === 0 ? 'Connection lost — try again shortly.' : 'Data unavailable (HTTP ' + xhr.status + ').');
+            status.text('Daily Closing Report could not be loaded: ' + detail);
+        });
+}
+
 $(document).ready(function() {
     loadFnoAccuracySymbols();
     loadAll();
