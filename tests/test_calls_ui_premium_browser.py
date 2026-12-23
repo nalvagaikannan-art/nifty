@@ -95,6 +95,22 @@ def test_calls_browser_labels_missing_premium_values_without_using_underlying_pr
     assert "Underlying index levels (not option premium)" in rendered
 
 
+
+def test_calls_browser_preserves_individually_recorded_premium_levels():
+    row = _call_row()
+    del row["evidence"]["candidate_contract"]["t1"]
+
+    rendered = _render_call(row)
+
+    assert "Option Premium Entry" in rendered
+    assert "₹100.00" in rendered
+    assert "Option Premium SL" in rendered
+    assert "₹80.00" in rendered
+    assert "Option Premium Target" in rendered
+    assert rendered.count("Not recorded") == 1
+    assert "Option premium Entry/SL/Target values are not recorded" in rendered
+
+
 def test_calls_browser_uses_next_valid_premium_target_when_t1_is_blank():
     row = _call_row()
     row["evidence"]["candidate_contract"]["t1"] = ""
