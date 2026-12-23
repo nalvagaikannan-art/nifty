@@ -133,3 +133,34 @@ async def test_option_chain_keeps_a_missing_pe_quote_absent(monkeypatch):
     row = result["data"][0]
     assert row["CE"]["lastPrice"] == 125.5
     assert "PE" not in row
+
+
+@pytest.mark.asyncio
+async def test_option_chain_rest_fallback_http_429_sets_shared_cooldown(monkeypatch):
+    import time
+
+    class _RateLimitedResponse:
+        status_code = 429
+        content = b'{"message":"Too many requests"}'
+
+        def json(self):
+            return {"status": False, "message": "Too many requests"}
+
+    class _RateLimitedClient(_FakeAsyncClient):
+        async def post(self, *args, **kwargs):
+            return _RateLimitedResponse()
+
+    session = _chain_session(monkeypatch, [])
+    session._obj = SimpleNamespace()  # No SDK getMarketData: exercise REST fallback.
+    monkeypatch.setattr(
+        "app.services.angel_one.httpx.AsyncClient",
+        _RateLimitedClient,
+    )
+
+    before = time.time()
+    with pytest.raises(AngelOneError, match="HTTP 429"):
+        await session.get_option_chain(
+            "RELIANCE", expiry="31DEC2099", strikes_each_side=0, spot_price=2500,
+        )
+
+    assert session._rate_limit_cooldown_until >= before + 7.5
