@@ -31,6 +31,8 @@ from app.utils.expiry import canonical_expiry, expiry_matches
 logger = logging.getLogger(__name__)
 
 MAX_CANDIDATES_PER_PASS = 500
+# Bound the lifetime of write transactions during historical grading.
+MAX_CANDIDATES_PER_TRANSACTION = 10
 MAX_QUOTES_PER_CONTRACT = 20000
 _FINAL_STATUSES = {
     "matured",
@@ -330,13 +332,18 @@ async def _grade_outcome(db, outcome, now):
 async def process_candidate_forward_outcomes(
     *, now=None, limit=MAX_CANDIDATES_PER_PASS
 ):
-    """Create and grade candidate horizons idempotently."""
+    """Create and grade candidate horizons in bounded write transactions.
+
+    Each committed chunk is independently idempotent. A later chunk can fail
+    without rolling back already completed candidate observations.
+    """
     now = _utc_naive(now or datetime.now(timezone.utc))
     stats = {
         "opportunities_seen": 0,
         "outcomes_created": 0,
         "outcomes_graded": 0,
         "errors": 0,
+        "transactions_committed": 0,
     }
 
     async with AsyncSessionLocal() as db:
@@ -376,6 +383,7 @@ async def process_candidate_forward_outcomes(
         opportunities = list(by_id.values())
         stats["opportunities_seen"] = len(opportunities)
 
+        processed_in_transaction = 0
         for opportunity in opportunities:
             for horizon in OUTCOME_HORIZONS_MINUTES:
                 existing_result = await db.execute(
@@ -393,6 +401,14 @@ async def process_candidate_forward_outcomes(
                     if await _grade_outcome(db, outcome, now):
                         stats["outcomes_graded"] += 1
 
-        await db.commit()
+            processed_in_transaction += 1
+            if processed_in_transaction >= MAX_CANDIDATES_PER_TRANSACTION:
+                await db.commit()
+                stats["transactions_committed"] += 1
+                processed_in_transaction = 0
+
+        if processed_in_transaction:
+            await db.commit()
+            stats["transactions_committed"] += 1
 
     return stats
