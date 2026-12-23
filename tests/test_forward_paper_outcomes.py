@@ -895,3 +895,42 @@ async def test_sampled_sl_window_is_capped_at_derivatives_close(outcome_session)
         assert barrier["status"] == "UNAVAILABLE"
         assert barrier["reason"] == "NO_HORIZON_BOUNDED_SAMPLED_QUOTES"
         assert outcome.details["sampled_sl_window_end"] == close.isoformat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("processor_name", "outcome_model"),
+    [
+        ("process_forward_paper_outcomes", ForwardPaperOutcome),
+        ("process_shadow_paper_outcomes", ShadowPaperOutcome),
+    ],
+)
+async def test_paper_outcome_processors_commit_in_bounded_ledger_chunks(
+    outcome_session, processor_name, outcome_model
+):
+    event = datetime(2026, 10, 27, 4, 0)
+    async with outcome_session() as session:
+        for index in range(11):
+            session.add(
+                _entry_row(
+                    "NIFTY",
+                    "BUY CE",
+                    "CONFIRMED_CALL",
+                    event + timedelta(minutes=index),
+                )
+            )
+        await session.commit()
+
+    processor = getattr(outcomes, processor_name)
+    result = await processor(now=event + timedelta(hours=3))
+
+    assert result["ledger_rows_seen"] == 11
+    assert result["outcome_rows_created"] == 55
+    assert result["transactions_committed"] == 2
+
+    async with outcome_session() as session:
+        count = await session.scalar(
+            select(__import__("sqlalchemy").func.count())
+            .select_from(outcome_model)
+        )
+    assert count == 55
