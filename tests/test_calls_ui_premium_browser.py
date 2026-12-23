@@ -61,7 +61,7 @@ def _render_call(row):
             page.add_init_script(
                 "window.fetch = async () => ({ok:true, json: async () => ("
                 + payload
-                + ");"
+                + ")});"
             )
             page.set_content(html)
             page.add_script_tag(content=script)
