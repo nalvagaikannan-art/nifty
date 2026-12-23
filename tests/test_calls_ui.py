@@ -77,3 +77,14 @@ def test_refresh_has_inflight_visibility_and_bounded_backoff_guards():
 def test_calls_page_contains_no_prohibited_status_labels():
     for prohibited in ("ACTIONABLE", "BUY NOW", "SELL NOW"):
         assert prohibited not in TEMPLATE
+
+
+def test_calls_page_renders_recorded_premium_and_underlying_levels_without_mixing_them():
+    assert "premium.entry_price" in TEMPLATE
+    assert "premium.sl" in TEMPLATE
+    assert "premium.t1 ?? premium.t2 ?? premium.t3" in TEMPLATE
+    assert "priceLevels.entry_zone" in TEMPLATE
+    assert "priceLevels.stop_loss" in TEMPLATE
+    assert "Underlying index levels (not option premium)" in TEMPLATE
+    assert "Option premium Entry/SL/Target values are not recorded" in TEMPLATE
+    assert '${esc(row.risk_reason || "No risk explanation recorded.")}' in TEMPLATE
