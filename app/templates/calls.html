@@ -98,11 +98,11 @@
       const targetPrice = [premium.t1, premium.t2, premium.t3].find(
         value => value !== null && value !== "" && Number.isFinite(Number(value))
       );
-      const fmtPrice = value => Number.isFinite(Number(value)) && value !== null && value !== ""
+      const isRecordedPrice = value => value !== null && value !== undefined
+        && value !== "" && Number.isFinite(Number(value)) && Number(value) > 0;
+      const fmtPrice = value => isRecordedPrice(value)
         ? "₹" + Number(value).toFixed(2) : "Not recorded";
-      const hasPremiumLevels = [entryPrice, stopPrice, targetPrice].every(
-        value => Number.isFinite(Number(value)) && value !== null && value !== ""
-      );
+      const hasPremiumLevels = [entryPrice, stopPrice, targetPrice].every(isRecordedPrice);
       const underlyingZone = priceLevels.entry_zone && typeof priceLevels.entry_zone === "object"
         ? priceLevels.entry_zone : {};
       const hasUnderlyingLevels = [underlyingZone.low, underlyingZone.high,
@@ -110,9 +110,9 @@
           value => Number.isFinite(Number(value)) && value !== null && value !== ""
         );
       const levels = `<div class="call-levels">
-        <div class="call-level">Option Premium Entry<br>${hasPremiumLevels ? esc(fmtPrice(entryPrice)) : "Not recorded"}</div>
-        <div class="call-level">Option Premium SL<br>${hasPremiumLevels ? esc(fmtPrice(stopPrice)) : "Not recorded"}</div>
-        <div class="call-level">Option Premium Target<br>${hasPremiumLevels ? esc(fmtPrice(targetPrice)) : "Not recorded"}</div>
+        <div class="call-level">Option Premium Entry<br>${esc(fmtPrice(entryPrice))}</div>
+        <div class="call-level">Option Premium SL<br>${esc(fmtPrice(stopPrice))}</div>
+        <div class="call-level">Option Premium Target<br>${esc(fmtPrice(targetPrice))}</div>
       </div>
       <p class="calls-muted">Contract: ${esc(contractText)}</p>
       ${hasUnderlyingLevels ? `<p class="calls-muted">Underlying index levels (not option premium): Entry ${esc(fmtPrice(underlyingZone.low))}–${esc(fmtPrice(underlyingZone.high))} · SL ${esc(fmtPrice(priceLevels.stop_loss))} · T1 ${esc(fmtPrice(priceLevels.target_1))}</p>` : ""}
