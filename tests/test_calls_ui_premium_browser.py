@@ -58,14 +58,13 @@ def _render_call(row):
         page = browser.new_page()
         try:
             payload = json.dumps({"opportunities": [row], "count": 1})
-            page.add_init_script(
-                "window.fetch = async () => ({ok:true, json: async () => ("
-                + payload
-                + ")});"
-            )
             page.set_content(html)
+            page.evaluate(
+                "payload => { window.fetch = async () => ({ok:true, json: async () => payload}); }",
+                {"opportunities": [row], "count": 1},
+            )
             page.add_script_tag(content=script)
-            page.locator(".call-card").wait_for()
+            page.locator(".call-card").wait_for(state="attached")
             return page.locator(".call-card").inner_text()
         finally:
             browser.close()
