@@ -1,0 +1,136 @@
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "app/templates/dashboard.html"
+
+
+def _all_index_function():
+    source = TEMPLATE.read_text(encoding="utf-8")
+    start = source.index(
+        "function ltRefreshAllSignals(forceRefresh, refreshToken, onItem){"
+    )
+    end = source.index("\n\n// BUG FIX: a transient failure", start)
+    return source[start:end]
+
+
+def test_dashboard_index_cards_update_independently_and_timeout_isolated():
+    function = _all_index_function()
+
+    harness = """
+      var ltSym = 'NIFTY';
+      var LT_SIGNAL_SYMBOLS = ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'];
+      var ltAllSignalSeq = 0;
+      var ltRefreshFnoStockScan = function(){};
+      window.__snapshots = [];
+      window.__items = [];
+      window.__resolve = {};
+
+      var nativeSetTimeout = window.setTimeout.bind(window);
+      window.setTimeout = function(fn, ms){
+        return nativeSetTimeout(fn, ms === 25000 ? 1000 : ms);
+      };
+
+      window.fetch = function(url){
+        var symbol = url.split('/').pop().split('?')[0];
+        return new Promise(function(resolve){
+          window.__resolve[symbol] = function(){
+            resolve({
+              ok:true,
+              json:function(){
+                return Promise.resolve({
+                  symbol:symbol,
+                  signal_action:'WAIT'
+                });
+              }
+            });
+          };
+        });
+      };
+
+      var ltRenderAllSignalBoard = function(items){
+        window.__snapshots.push(items.map(function(item){
+          return {
+            symbol:item.symbol,
+            pending:!!item.pending,
+            error:!!item.error,
+            hasData:!!item.data
+          };
+        }));
+      };
+    """
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        try:
+            page.set_content("<!doctype html><html><body></body></html>")
+            page.add_script_tag(content=harness)
+            page.add_script_tag(content=function)
+
+            page.evaluate("""
+              window.__promise = ltRefreshAllSignals(false, '', function(item){
+                window.__items.push({
+                  symbol:item.symbol,
+                  pending:!!item.pending,
+                  error:!!item.error,
+                  message:item.message || '',
+                  hasData:!!item.data
+                });
+              });
+            """)
+
+            initial = page.evaluate("window.__snapshots[0]")
+            assert [x["symbol"] for x in initial] == [
+                "NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"
+            ]
+            assert all(x["pending"] for x in initial)
+
+            # Resolve NIFTY alone. Other cards must remain pending.
+            page.evaluate("window.__resolve.NIFTY()")
+            page.wait_for_function(
+                "() => window.__items.some(x => x.symbol === 'NIFTY' && x.hasData)"
+            )
+
+            snapshot = page.evaluate("window.__snapshots[window.__snapshots.length - 1]")
+            by_symbol = {x["symbol"]: x for x in snapshot}
+            assert by_symbol["NIFTY"]["hasData"] is True
+            assert by_symbol["BANKNIFTY"]["pending"] is True
+            assert by_symbol["FINNIFTY"]["pending"] is True
+            assert by_symbol["SENSEX"]["pending"] is True
+
+            # Resolve BANKNIFTY and FINNIFTY independently.
+            page.evaluate("window.__resolve.BANKNIFTY()")
+            page.evaluate("window.__resolve.FINNIFTY()")
+
+            page.wait_for_function(
+                "() => window.__items.filter(x => x.hasData).length === 3"
+            )
+
+            # SENSEX remains unresolved and must time out on its own.
+            page.wait_for_function(
+                "() => window.__items.some(x => x.symbol === 'SENSEX' && x.error)",
+                timeout=2000,
+            )
+
+            # Wait for Promise.all and every per-symbol completion handler.
+            page.evaluate("async () => await window.__promise")
+
+            items = page.evaluate("window.__items")
+            assert {x["symbol"] for x in items} == {
+                "NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"
+            }
+
+            for symbol in ("NIFTY", "BANKNIFTY", "FINNIFTY"):
+                item = next(x for x in items if x["symbol"] == symbol)
+                assert item["hasData"] is True
+                assert item["error"] is False
+
+            sensex = next(x for x in items if x["symbol"] == "SENSEX")
+            assert sensex["error"] is True
+            assert "timed out" in sensex["message"].lower()
+
+        finally:
+            browser.close()
