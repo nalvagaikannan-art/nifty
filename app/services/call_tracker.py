@@ -3,6 +3,7 @@
 This module never places orders, creates paper trades, or writes to the database.
 Level touches are sampled-quote observations, not proof of an executed trade.
 """
+import logging
 import math
 from datetime import datetime, time as dt_time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -20,6 +21,8 @@ VALID_ACTIONS = {"BUY CE", "BUY PE", "SELL CE", "SELL PE"}
 IST = ZoneInfo("Asia/Kolkata")
 MAX_LEDGER_ROWS = 1000
 MAX_QUOTE_ROWS_PER_CONTRACT = 20000
+
+logger = logging.getLogger(__name__)
 
 
 def _positive(value):
@@ -360,8 +363,24 @@ async def _replay_one(session, row, now_utc):
     return evaluation
 
 
+async def _replay_one_isolated(row, now_utc):
+    """Replay one ledger row in its own short-lived read-only session."""
+    try:
+        async with AsyncSessionLocal() as session:
+            return await _replay_one(session, row, now_utc)
+    except Exception:
+        logger.exception(
+            "Call Tracker quote replay failed for ledger_id=%s",
+            getattr(row, "id", None),
+        )
+        return {
+            "status": "QUOTE_REPLAY_UNAVAILABLE",
+            "reason": "Matching quote history could not be loaded; this row was not graded.",
+        }
+
+
 async def compute_call_tracker(symbol="ALL", days=15):
-    """Read saved ledger entries and replay matching quotes without DB writes."""
+    """Read ledger rows, close that session, then replay quotes independently."""
     symbol = str(symbol or "ALL").upper().strip()
     if symbol != "ALL" and symbol not in VALID_SYMBOLS:
         raise ValueError("Unsupported symbol")
@@ -379,54 +398,55 @@ async def compute_call_tracker(symbol="ALL", days=15):
     if symbol != "ALL":
         stmt = stmt.where(DailySignalLedger.symbol == symbol)
 
+    # Do not hold the ledger-read transaction open while replaying quote history.
     async with AsyncSessionLocal() as session:
         result = await session.execute(stmt)
-        rows = result.scalars().all()
-        calls = []
+        rows = list(result.scalars().all())
 
-        for row in rows:
-            snapshot = _snapshot(row)
-            decision = _decision(row)
-            gate = decision.get("entry_gate")
-            if not isinstance(gate, dict):
-                gate = {}
+    calls = []
+    for row in rows:
+        snapshot = _snapshot(row)
+        decision = _decision(row)
+        gate = decision.get("entry_gate")
+        if not isinstance(gate, dict):
+            gate = {}
 
-            classification = _entry_classification(row)
-            evaluation = (
-                await _replay_one(session, row, now_utc)
-                if classification == "FRESH_ENTRY_ALLOWED"
-                else {
-                    "status": "NOT_GRADED_NON_FRESH_ENTRY",
-                    "reason": "This record is not a verified fresh-entry-allowed call.",
-                }
-            )
+        classification = _entry_classification(row)
+        evaluation = (
+            await _replay_one_isolated(row, now_utc)
+            if classification == "FRESH_ENTRY_ALLOWED"
+            else {
+                "status": "NOT_GRADED_NON_FRESH_ENTRY",
+                "reason": "This record is not a verified fresh-entry-allowed call.",
+            }
+        )
 
-            calls.append({
-                "id": row.id,
-                "timestamp": _iso_utc(row.timestamp),
-                "symbol": str(row.symbol or "").upper(),
-                "action": str(row.action or "").upper(),
-                "lifecycle": str(row.lifecycle or "UNKNOWN"),
-                "fresh_entry_status": classification,
-                "option_type": str(row.option_type or "").upper(),
-                "strike": row.strike,
-                "expiry": row.expiry,
-                "spot": row.spot,
-                "entry_price": row.entry_price,
-                "levels": _saved_level_display(row),
-                "option_ltp_snapshot": row.option_ltp_snapshot,
-                "entry_source": snapshot.get("price_source"),
-                "bid": snapshot.get("bid"),
-                "ask": snapshot.get("ask"),
-                "signal_strength": row.signal_strength,
-                "confidence": row.confidence,
-                "decision_reason": str(
-                    gate.get("reason")
-                    or "No frozen entry-gate reason is available."
-                ),
-                "evaluation": evaluation,
-                "actual_trade": False,
-            })
+        calls.append({
+            "id": row.id,
+            "timestamp": _iso_utc(row.timestamp),
+            "symbol": str(row.symbol or "").upper(),
+            "action": str(row.action or "").upper(),
+            "lifecycle": str(row.lifecycle or "UNKNOWN"),
+            "fresh_entry_status": classification,
+            "option_type": str(row.option_type or "").upper(),
+            "strike": row.strike,
+            "expiry": row.expiry,
+            "spot": row.spot,
+            "entry_price": row.entry_price,
+            "levels": _saved_level_display(row),
+            "option_ltp_snapshot": row.option_ltp_snapshot,
+            "entry_source": snapshot.get("price_source"),
+            "bid": snapshot.get("bid"),
+            "ask": snapshot.get("ask"),
+            "signal_strength": row.signal_strength,
+            "confidence": row.confidence,
+            "decision_reason": str(
+                gate.get("reason")
+                or "No frozen entry-gate reason is available."
+            ),
+            "evaluation": evaluation,
+            "actual_trade": False,
+        })
 
     summary = {
         "records": len(calls),
