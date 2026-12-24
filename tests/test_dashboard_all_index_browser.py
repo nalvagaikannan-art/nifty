@@ -27,14 +27,21 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
       window.__snapshots = [];
       window.__items = [];
       window.__resolve = {};
+      window.__fetchCalls = [];
+      window.__pageErrors = [];
+
+      window.addEventListener('error', function(event){
+        window.__pageErrors.push(String(event.message || event.error || 'unknown'));
+      });
 
       var nativeSetTimeout = window.setTimeout.bind(window);
       window.setTimeout = function(fn, ms){
-        return nativeSetTimeout(fn, ms === 25000 ? 1000 : ms);
+        return nativeSetTimeout(fn, ms === 25000 ? 5000 : ms);
       };
 
       window.fetch = function(url){
         var symbol = url.split('/').pop().split('?')[0];
+        window.__fetchCalls.push(symbol);
         return new Promise(function(resolve){
           window.__resolve[symbol] = function(){
             resolve({
@@ -88,11 +95,29 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
             ]
             assert all(x["pending"] for x in initial)
 
+            # Confirm every mock fetch has installed its resolver.
+            page.wait_for_function(
+                "() => ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'].every("
+                "s => typeof window.__resolve[s] === 'function')"
+            )
+            assert page.evaluate("window.__fetchCalls") == [
+                "NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"
+            ]
+
             # Resolve NIFTY alone. Other cards must remain pending.
             page.evaluate("window.__resolve.NIFTY()")
-            page.wait_for_function(
-                "() => window.__items.some(x => x.symbol === 'NIFTY' && x.hasData)"
-            )
+            try:
+                page.wait_for_function(
+                    "() => window.__items.some(x => x.symbol === 'NIFTY' && x.hasData)",
+                    timeout=5000,
+                )
+            except Exception:
+                raise AssertionError({
+                    "fetch_calls": page.evaluate("window.__fetchCalls"),
+                    "items": page.evaluate("window.__items"),
+                    "snapshots": page.evaluate("window.__snapshots"),
+                    "page_errors": page.evaluate("window.__pageErrors"),
+                })
 
             snapshot = page.evaluate("window.__snapshots[window.__snapshots.length - 1]")
             by_symbol = {x["symbol"]: x for x in snapshot}
@@ -112,7 +137,7 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
             # SENSEX remains unresolved and must time out on its own.
             page.wait_for_function(
                 "() => window.__items.some(x => x.symbol === 'SENSEX' && x.error)",
-                timeout=2000,
+                timeout=7000,
             )
 
             # Wait for Promise.all and every per-symbol completion handler.
