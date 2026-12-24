@@ -56,7 +56,7 @@
 </div>
 
 <script>
-let curSym = 'NIFTY';
+let curSym = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 let curRange = 5;
 let curExpiry = '';
 let lastChain = null;
@@ -274,12 +274,19 @@ function loadOptionView(sym) {
 }
 
 $(document).ready(function() {
+    $('.sym-tabs').eq(0).find('.sym-tab').removeClass('active').filter('[data-sym="' + curSym + '"]').addClass('active');
     loadOptionView(curSym);
+    if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
+        curSym = sym; curExpiry = '';
+        $('.sym-tabs').eq(0).find('.sym-tab').removeClass('active').filter('[data-sym="' + sym + '"]').addClass('active');
+        loadOptionView(curSym);
+    });
 
     $('.sym-tabs').eq(0).find('.sym-tab').on('click', function() {
         $(this).siblings().removeClass('active');
         $(this).addClass('active');
         curSym = $(this).data('sym');
+        if(window.NiftyIndexContext) window.NiftyIndexContext.set(curSym);
         curExpiry = '';
         loadOptionView(curSym);
     });

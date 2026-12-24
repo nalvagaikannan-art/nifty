@@ -460,3 +460,25 @@ def test_premium_accuracy_only_approves_supported_buy_action():
 
     result = _premium_accuracy_result(action="SELL CE")
     assert _premium_risk_classification(result, "CALL_SELL") == "UNAPPROVED"
+
+
+def test_short_horizon_target_matching_is_stricter_than_long_horizon():
+    from app.services.signal_accuracy import _horizon_target_tolerance
+
+    assert _horizon_target_tolerance(5) == 2
+    assert _horizon_target_tolerance(10) == 3
+    assert _horizon_target_tolerance(15) == 5
+    assert _horizon_target_tolerance(30) == 5
+    assert _horizon_target_tolerance(60) == 5
+
+
+def test_five_minute_target_rejects_three_minute_stale_snapshot():
+    base = datetime(2026, 9, 3, 10, 0, 0)
+    target = base + timedelta(minutes=5)
+    prices = [(base + timedelta(minutes=2), 102.0)]
+    timestamps = [ts for ts, _ in prices]
+
+    from app.services.signal_accuracy import _horizon_target_tolerance
+    assert _asof_price(
+        prices, timestamps, target, _horizon_target_tolerance(5)
+    ) is None

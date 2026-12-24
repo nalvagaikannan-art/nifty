@@ -9,7 +9,70 @@ from app.services.ledger_performance import (
     _independent_episode_rows,
     _independent_contract_episode_rows,
     _horizon_in_session,
+    _fresh_entry_window_key,
+    _summarize_fresh_entry_time_windows,
 )
+
+
+
+def test_fresh_entry_window_key_uses_ist_and_keeps_market_boundaries():
+    assert _fresh_entry_window_key("2026-12-01T03:50:00") == "opening_discovery"
+    assert _fresh_entry_window_key("2026-12-01T04:00:00Z") == "opening_confirmation"
+    assert _fresh_entry_window_key("2026-12-01T09:30:00Z") == "closing"
+    assert _fresh_entry_window_key("2026-12-01T10:00:00Z") == "closing"
+    assert _fresh_entry_window_key("2026-12-01T10:01:00Z") is None
+
+
+def test_fresh_entry_time_windows_use_only_graded_approved_episode_results():
+    rows = [
+        {
+            "timestamp": "2026-12-01T03:50:00",
+            "action": "BUY CE",
+            "status": "graded",
+            "premium_net_return_pct": 1.0,
+            "premium_net_grade": "correct",
+        },
+        {
+            "timestamp": "2026-12-01T03:55:00",
+            "action": "BUY CE",
+            "status": "graded",
+            "premium_net_return_pct": -0.5,
+            "premium_net_grade": "wrong",
+        },
+        {
+            "timestamp": "2026-12-01T03:58:00",
+            "action": "BUY PE",
+            "status": "pending",
+        },
+        {
+            "timestamp": "2026-12-01T03:59:00",
+            "action": "SELL CE",
+            "status": "no_data",
+        },
+        {
+            "timestamp": "2026-12-01T04:00:00Z",
+            "action": "BUY PE",
+            "status": "graded",
+            "premium_net_return_pct": 2.0,
+            "premium_net_grade": "correct",
+        },
+    ]
+
+    windows = _summarize_fresh_entry_time_windows(rows)
+    opening = next(x for x in windows if x["key"] == "opening_discovery")
+    confirmation = next(x for x in windows if x["key"] == "opening_confirmation")
+
+    assert opening["independent_approved_episodes"] == 4
+    assert opening["graded_samples"] == 2
+    assert opening["pending_samples"] == 1
+    assert opening["missing_price_samples"] == 1
+    assert opening["average_net_return_pct"] == 0.25
+    assert opening["by_action"]["BUY CE"]["graded_samples"] == 2
+    assert opening["by_action"]["BUY CE"]["net_grading"]["accuracy_pct"] == 50.0
+    assert opening["insufficient_data"] is True
+    assert confirmation["graded_samples"] == 1
+    assert confirmation["by_action"]["BUY PE"]["average_net_return_pct"] == 2.0
+    assert confirmation["by_action"]["BUY PE"]["insufficient_data"] is True
 
 
 def test_ledger_action_normalization():

@@ -39,7 +39,7 @@ from app.utils.helpers import now_utc_naive
 logger = logging.getLogger(__name__)
 
 HORIZON_MINUTES = 60          # "பின்னால் விலை" எந்த தூரத்தில் பார்க்கணும்
-HORIZON_TOLERANCE_MIN = 45    # horizon-ஐ சுத்தி இவ்வளவு window-க்குள் price snapshot தேடும்
+HORIZON_TOLERANCE_MIN = 5     # strict as-of tolerance; wide windows distort the measured 60m outcome
 NEUTRAL_BAND_PCT = 0.05       # இதுக்கு கீழ movement = neutral (சத்தமா எடுத்துக்கல)
 MIN_SIGNALS_FOR_CONFIDENCE = 5
 
@@ -154,6 +154,11 @@ async def compute_indicator_accuracy(symbol: str, days: int = 15) -> Dict:
     overall_hits, overall_total = 0, 0
     snapshots_used = 0
     session_unavailable = 0
+    analysis_rows_considered = 0
+    missing_base_price = 0
+    missing_target_price = 0
+    valid_price_pairs = 0
+    flat_move_observations = 0
 
     if len(prices) >= 2:
         for row in analysis_rows:
@@ -172,6 +177,7 @@ async def compute_indicator_accuracy(symbol: str, days: int = 15) -> Dict:
                 session_unavailable += 1
                 continue
 
+            analysis_rows_considered += 1
             target_ts = ts + timedelta(minutes=HORIZON_MINUTES)
             price_then = _nearest_price(
                 prices,
@@ -186,8 +192,13 @@ async def compute_indicator_accuracy(symbol: str, days: int = 15) -> Dict:
                 timestamps=price_timestamps,
             )
 
-            if price_then is None or price_later is None or price_then <= 0:
+            if price_then is None or price_then <= 0:
+                missing_base_price += 1
                 continue
+            if price_later is None:
+                missing_target_price += 1
+                continue
+            valid_price_pairs += 1
 
             change_pct = (price_later - price_then) / price_then * 100
 
@@ -197,6 +208,7 @@ async def compute_indicator_accuracy(symbol: str, days: int = 15) -> Dict:
                 actual = "bear"
             else:
                 actual = None
+                flat_move_observations += 1
 
             # Keep the original directional snapshot semantics:
             # only non-flat moves are counted for directional accuracy.
@@ -358,6 +370,14 @@ async def compute_indicator_accuracy(symbol: str, days: int = 15) -> Dict:
 
     return {
         "session_unavailable_horizon": session_unavailable,
+        "price_coverage": {
+            "analysis_rows_considered": analysis_rows_considered,
+            "missing_base_price": missing_base_price,
+            "missing_target_price": missing_target_price,
+            "valid_price_pairs": valid_price_pairs,
+            "flat_move_observations": flat_move_observations,
+            "max_snapshot_age_minutes": HORIZON_TOLERANCE_MIN,
+        },
         "symbol": symbol,
         "days": days,
         "horizon_minutes": HORIZON_MINUTES,

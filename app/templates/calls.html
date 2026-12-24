@@ -35,8 +35,9 @@
   const grid = document.getElementById("calls-grid");
   const status = document.getElementById("calls-status");
   const demo = new URLSearchParams(location.search).get("demo") === "1";
+  let selectedSymbol = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
   const demoRows = [{
-    id:"demo-1",symbol:"NIFTY",exchange:"NSE",segment:"INDEX_OPTIONS",
+    id:"demo-1",symbol:selectedSymbol,exchange:"NSE",segment:"INDEX_OPTIONS",
     action:"BUY CE",direction:"BULLISH",lifecycle:"WATCH",risk_status:"UNASSESSED",
     risk_reason:"Demo only — entry authority not approved.",
     timestamp:new Date().toISOString(),age_seconds:0,
@@ -168,12 +169,12 @@
     let failed = false;
     status.textContent = "Loading read-only snapshot…";
     try {
-      const response = await fetch("/api/calls/snapshot?hours=24&limit=500",
+      const response = await fetch("/api/calls/snapshot?hours=24&limit=500&symbol=" + encodeURIComponent(selectedSymbol),
         {credentials:"same-origin",cache:"no-store"});
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
       render(data.opportunities || []);
-      status.textContent = `Loaded ${data.count} latest opportunity observations.`;
+      status.textContent = `Loaded ${data.count} latest ${selectedSymbol} opportunity observations.`;
       retryDelayMs = 60000;
     } catch (error) {
       failed = true;
@@ -208,6 +209,7 @@
   });
 
   demoBanner.hidden = !demo;
+  if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){ selectedSymbol = sym; refresh(); });
   refresh();
 })();
 </script>

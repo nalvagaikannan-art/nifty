@@ -27,6 +27,20 @@ CLOSE_END = time(15, 30)
 EXIT_1540 = time(15, 40)
 EXIT_TOLERANCE_MINUTES = 10
 
+INTRADAY_TIME_WINDOWS = (
+    ("opening_discovery", "09:15–09:30", time(9, 15), time(9, 30)),
+    ("opening_confirmation", "09:30–09:45", time(9, 30), time(9, 45)),
+    ("morning_setup", "09:45–10:30", time(9, 45), time(10, 30)),
+    ("morning_trend", "10:30–12:00", time(10, 30), time(12, 0)),
+    ("midday", "12:00–13:30", time(12, 0), time(13, 30)),
+    ("afternoon", "13:30–14:30", time(13, 30), time(14, 30)),
+    ("late_session", "14:30–15:00", time(14, 30), time(15, 0)),
+    ("closing", "15:00–15:30", time(15, 0), time(15, 30)),
+)
+NEUTRAL_MOVE_THRESHOLD_PCT = 0.05
+NEUTRAL_RANGE_THRESHOLD_PCT = 0.15
+MIN_TIME_WINDOW_DAYS = 30
+
 
 def _to_ist(value) -> Optional[datetime]:
     if value is None:
@@ -64,21 +78,32 @@ def _nearest_price(
     rows: List[Tuple[datetime, float]],
     target: datetime,
     tolerance_minutes: int = 5,
+    allow_future: bool = False,
 ) -> Optional[float]:
     if not rows:
         return None
 
     tolerance = timedelta(minutes=tolerance_minutes)
+    if allow_future:
+        candidates = [
+            (abs(ts - target), ts, price)
+            for ts, price in rows
+            if abs(ts - target) <= tolerance
+        ]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda item: (item[0], item[1]))[2]
+
     candidates = [
-        (abs(ts - target), price)
+        (ts, price)
         for ts, price in rows
-        if abs(ts - target) <= tolerance
+        if ts <= target and target - ts <= tolerance
     ]
     if not candidates:
         return None
 
-    candidates.sort(key=lambda x: x[0])
-    return candidates[0][1]
+    # Strict as-of sampling: a later snapshot must never grade an earlier time.
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def _option_exit_reference_ist(session_date, symbol, expiry):
@@ -106,10 +131,92 @@ def _option_exit_price(series, session_date, symbol, expiry):
     # Never grade a post-close quote as an option exit observation.
     eligible = [(ts, price) for ts, price in series if ts <= contract_close]
     price = _nearest_price(
-        eligible, reference, tolerance_minutes=EXIT_TOLERANCE_MINUTES
+        eligible,
+        reference,
+        tolerance_minutes=EXIT_TOLERANCE_MINUTES,
+        allow_future=True,
     )
     return price, reference, contract_close
 
+
+
+
+def _intraday_window_profile(rows, session_date) -> List[dict]:
+    """Classify each sampled session window from as-of spot observations."""
+    profiles = []
+    for key, label, start_time, end_time in INTRADAY_TIME_WINDOWS:
+        start_ts = datetime.combine(session_date, start_time, tzinfo=IST)
+        end_ts = datetime.combine(session_date, end_time, tzinfo=IST)
+        start_price = _nearest_price(rows, start_ts, tolerance_minutes=5)
+        end_price = _nearest_price(rows, end_ts, tolerance_minutes=5)
+        observed = [
+            price for ts, price in rows
+            if start_ts <= ts <= end_ts
+        ]
+
+        if start_price is None or end_price is None or len(observed) < 2:
+            move_pct = None
+            range_pct = None
+            state = "NO_DATA"
+        else:
+            move_pct = _pct(start_price, end_price)
+            range_pct = (max(observed) - min(observed)) / start_price * 100
+            if (
+                abs(move_pct) <= NEUTRAL_MOVE_THRESHOLD_PCT
+                and range_pct <= NEUTRAL_RANGE_THRESHOLD_PCT
+            ):
+                state = "NEUTRAL"
+            elif move_pct > NEUTRAL_MOVE_THRESHOLD_PCT:
+                state = "UP"
+            elif move_pct < -NEUTRAL_MOVE_THRESHOLD_PCT:
+                state = "DOWN"
+            else:
+                state = "CHOPPY"
+
+        profiles.append({
+            "key": key,
+            "label": label,
+            "state": state,
+            "move_pct": round(move_pct, 4) if move_pct is not None else None,
+            "range_pct": round(range_pct, 4) if range_pct is not None else None,
+            "observations": len(observed),
+        })
+    return profiles
+
+
+def _aggregate_intraday_windows(daily_profiles: List[dict]) -> List[dict]:
+    """Summarize historical window states without presenting them as forecasts."""
+    result = []
+    for key, label, _start, _end in INTRADAY_TIME_WINDOWS:
+        items = [
+            (day.get("intraday_windows") or {}).get(key)
+            for day in daily_profiles
+        ]
+        items = [item for item in items if item]
+        valid = [item for item in items if item.get("state") != "NO_DATA"]
+        moves = [item["move_pct"] for item in valid if item.get("move_pct") is not None]
+        ranges = [item["range_pct"] for item in valid if item.get("range_pct") is not None]
+        counts = {
+            state.lower(): sum(1 for item in valid if item.get("state") == state)
+            for state in ("UP", "DOWN", "NEUTRAL", "CHOPPY")
+        }
+        result.append({
+            "key": key,
+            "label": label,
+            "days": len(items),
+            "valid_days": len(valid),
+            "coverage_pct": round(len(valid) / len(items) * 100, 1) if items else None,
+            "minimum_valid_days": MIN_TIME_WINDOW_DAYS,
+            "up_days": counts["up"],
+            "down_days": counts["down"],
+            "neutral_days": counts["neutral"],
+            "choppy_days": counts["choppy"],
+            "average_move_pct": round(sum(moves) / len(moves), 4) if moves else None,
+            "median_move_pct": round(median(moves), 4) if moves else None,
+            "average_range_pct": round(sum(ranges) / len(ranges), 4) if ranges else None,
+            "insufficient_data": len(valid) < MIN_TIME_WINDOW_DAYS,
+        })
+    return result
 
 def _opening_profile(days: List[dict]) -> Dict:
     gaps = []
@@ -279,7 +386,7 @@ async def compute_session_study(
 
     session_map: Dict = {}
     for ts, price in market:
-        if not (time(9, 15) <= ts.time() < time(15, 30)):
+        if not (time(9, 15) <= ts.time() <= time(15, 30)):
             continue
         session_map.setdefault(ts.date(), []).append((ts, price))
 
@@ -344,6 +451,10 @@ async def compute_session_study(
             "close_1520": close_start,
             "close_1530": close_end,
             "closing_window_move_pct": _pct(close_start, close_end),
+            "intraday_windows": {
+                item["key"]: item
+                for item in _intraday_window_profile(rows, session_date)
+            },
         })
 
     option_map: Dict[Tuple[str, float, str], List[Tuple[datetime, float]]] = {}
@@ -493,6 +604,11 @@ async def compute_session_study(
             "session": "09:15-15:30 IST",
             "opening_gap": "previous trading-day close -> nearest 09:15 snapshot",
             "opening_boundary": "09:15 -> nearest 09:30 snapshot",
+            "intraday_windows": "08 IST windows; strict as-of spot snapshots within 5 minutes; UP/DOWN/NEUTRAL/CHOPPY are realized historical movement labels, not forecasts",
+            "neutral_thresholds": {
+                "absolute_move_pct_max": NEUTRAL_MOVE_THRESHOLD_PCT,
+                "intrawindow_range_pct_max": NEUTRAL_RANGE_THRESHOLD_PCT,
+            },
             "late_session_center": "14:40 IST",
             "late_session_tolerance_minutes": LATE_TOLERANCE_MINUTES,
             "session_close_window": "15:20-15:30 IST",
@@ -505,6 +621,7 @@ async def compute_session_study(
         "daily_profiles": daily_profiles,
         "market_days": market_days,
         "opening_profile": _opening_profile(daily_profiles),
+        "intraday_time_windows": _aggregate_intraday_windows(daily_profiles),
         "closing_window": {
             "valid_days": closing_valid,
             "coverage_pct": round(

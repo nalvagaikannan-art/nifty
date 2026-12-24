@@ -151,6 +151,19 @@
         Fresh-entry-only performance requires the updated replay backend.
     </div>
 
+    <div class="card glass acc-block" id="fresh-entry-time-window-block" style="display:none;">
+        <h3>Fresh-entry Option Premium by IST Time Window (60min)</h3>
+        <div class="sub" style="margin-bottom:.75rem;">
+            Only independent contract episodes with frozen V2 Entry Risk Authority approval. Average premium return is after estimated round-trip costs. Each action needs at least 30 graded episodes before its window is considered sufficient; smaller samples are descriptive only and must not be used to select a “best” window.
+        </div>
+        <div class="table-responsive">
+            <table class="acc-table">
+                <thead><tr><th>IST Window</th><th>Episodes</th><th>Graded</th><th>BUY CE Avg Net</th><th>BUY PE Avg Net</th><th>SELL CE Avg Net</th><th>SELL PE Avg Net</th><th>Evidence</th></tr></thead>
+                <tbody id="fresh-entry-time-window-rows"><tr><td colspan="8">Waiting for fresh-entry replay…</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
     <div class="card glass acc-block" id="session-study-block">
         <h3>📈 Session Study — Opening / Closing / 14:40 Evidence</h3>
         <div class="sub" style="margin-bottom:.75rem;">
@@ -195,6 +208,17 @@
                 <h3>Premium Outcome</h3>
                 <div class="price" id="ss-premium">--</div>
                 <div class="sub">Contract-specific option exit (expiry 15:30; non-expiry 15:40)</div>
+            </div>
+        </div>
+
+        <div class="card glass" style="margin-top:.75rem;">
+            <h3>Intraday Time-Window Evidence</h3>
+            <div class="sub">Historical sampled spot movement only. NEUTRAL means both net move and intrawindow range were small; fewer than 30 valid trading days is insufficient evidence, not a trade signal.</div>
+            <div class="table-responsive">
+                <table class="acc-table">
+                    <thead><tr><th>IST Window</th><th>Up</th><th>Down</th><th>Neutral</th><th>Choppy</th><th>Avg Move</th><th>Avg Range</th><th>Coverage</th></tr></thead>
+                    <tbody id="ss-time-windows"><tr><td colspan="8">Waiting for Session Study…</td></tr></tbody>
+                </table>
             </div>
         </div>
 
@@ -277,6 +301,7 @@
         </table>
     </div>
     <div id="indicator-status" class="card glass" style="margin-top:1rem;">Loading indicator accuracy...</div>
+    <div id="indicator-coverage" class="sub" style="margin-top:.5rem;"></div>
 </div>
 
 <style>
@@ -341,7 +366,7 @@
 </style>
 
 <script>
-let currentSymbol = 'NIFTY';
+let currentSymbol = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 let currentDays = 15;
 let accuracyLoadGeneration = 0;
 
@@ -376,37 +401,34 @@ function loadDailyClosingReport() {
                 ' · Generated: ' + (report.generated_at_ist || '—'));
 
             const symbols = report.symbols || {};
+            const symbol = currentSymbol;
+            const item = symbols[symbol] || {};
+            const coverage = item.data_coverage || {};
+            const fresh = (item.ledger_performance || {}).fresh_entry_performance || {};
+            const outcomes = [
+                'approved ' + Number(fresh.ledger_rows_fresh_entry_allowed || 0),
+                'denied ' + Number(fresh.ledger_rows_fresh_entry_denied || 0),
+                'HOLD ' + Number(fresh.ledger_rows_hold_existing_direction || 0)
+            ].join(' · ');
             const table = $('<table>').addClass('acc-table');
             const head = $('<tr>').append(
-                $('<th>').text('Index'),
+                $('<th>').text('Selected index'),
                 $('<th>').text('Data status'),
                 $('<th>').text('Session rows'),
                 $('<th>').text('Ledger outcomes')
             );
             table.append($('<thead>').append(head));
-            const body = $('<tbody>');
-            ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX'].forEach(function(symbol) {
-                const item = symbols[symbol] || {};
-                const coverage = item.data_coverage || {};
-                const fresh = (item.ledger_performance || {}).fresh_entry_performance || {};
-                const outcomes = [
-                    'approved ' + Number(fresh.ledger_rows_fresh_entry_allowed || 0),
-                    'denied ' + Number(fresh.ledger_rows_fresh_entry_denied || 0),
-                    'HOLD ' + Number(fresh.ledger_rows_hold_existing_direction || 0)
-                ].join(' · ');
-                body.append($('<tr>').append(
-                    $('<td>').text(symbol),
-                    $('<td>').text(item.status || 'not available'),
-                    $('<td>').text(String(coverage.market_data_rows == null ? 0 : coverage.market_data_rows)),
-                    $('<td>').text(outcomes)
-                ));
-            });
-            table.append(body);
+            table.append($('<tbody>').append($('<tr>').append(
+                $('<td>').text(symbol),
+                $('<td>').text(item.status || 'not available'),
+                $('<td>').text(String(coverage.market_data_rows == null ? 0 : coverage.market_data_rows)),
+                $('<td>').text(outcomes)
+            )));
             content.append(table);
 
             const best = (report.historical_best_call || {}).best;
             const bestPanel = $('<div>').addClass('sub').css('margin-top', '.75rem');
-            if (best) {
+            if (best && best.symbol === currentSymbol) {
                 bestPanel.text('Historical best paper outcome: ' + best.symbol + ' ' + best.action +
                     ' · net accuracy ' + best.net_accuracy_pct + '% · matured samples ' + best.sample_count + '. ' +
                     'Historical matured outcomes only; not a current recommendation.');
@@ -424,10 +446,14 @@ function loadDailyClosingReport() {
 }
 
 $(document).ready(function() {
+    $('#symbol-select').val(currentSymbol);
     loadFnoAccuracySymbols();
     loadAll();
+    if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
+        currentSymbol = sym; $('#symbol-select').val(sym); loadAll(); loadDailyClosingReport();
+    });
     loadDailyClosingReport();
-    $('#symbol-select').on('change', function() { currentSymbol = $(this).val(); loadAll(); });
+    $('#symbol-select').on('change', function() { currentSymbol = $(this).val(); if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSymbol); loadAll(); loadDailyClosingReport(); });
     $('#days-select').on('change', function() { currentDays = parseInt($(this).val(), 10); loadAll(); });
 });
 
@@ -851,6 +877,7 @@ function loadLedgerPerformance(loadId = accuracyLoadGeneration, symbol = current
         .show();
     $('#ledger-performance').hide();
     $('#fresh-entry-performance').hide();
+    $('#fresh-entry-time-window-block').hide();
     $('#fresh-entry-status').removeClass('error')
         .text('Loading fresh-entry performance for ' + symbol + '...')
         .show();
@@ -972,6 +999,41 @@ function loadLedgerPerformance(loadId = accuracyLoadGeneration, symbol = current
                         '. Estimated historical replay, not executed broker trades.'
                     )
                     .show();
+                const timeWindows = Array.isArray(fresh.intraday_time_windows)
+                    ? fresh.intraday_time_windows : [];
+                const $timeWindowRows = $('#fresh-entry-time-window-rows').empty();
+                function timeWindowActionValue(windowRow, action) {
+                    const item = (windowRow.by_action || {})[action] || {};
+                    if (item.average_net_return_pct === null ||
+                        item.average_net_return_pct === undefined) return '-- (n=0)';
+                    return Number(item.average_net_return_pct).toFixed(2) +
+                        '% (n=' + Number(item.graded_samples || 0) + ')';
+                }
+                timeWindows.forEach(function(windowRow) {
+                    const enough = !windowRow.insufficient_data;
+                    const cells = [
+                        windowRow.label || '--',
+                        Number(windowRow.independent_approved_episodes || 0),
+                        Number(windowRow.graded_samples || 0),
+                        timeWindowActionValue(windowRow, 'BUY CE'),
+                        timeWindowActionValue(windowRow, 'BUY PE'),
+                        timeWindowActionValue(windowRow, 'SELL CE'),
+                        timeWindowActionValue(windowRow, 'SELL PE'),
+                        enough ? 'Sufficient sample' :
+                            'Insufficient (<' + Number(windowRow.minimum_graded_samples || 30) + ')'
+                    ];
+                    const $tr = $('<tr>');
+                    cells.forEach(function(value) {
+                        $tr.append($('<td>').text(String(value)));
+                    });
+                    $timeWindowRows.append($tr);
+                });
+                if (!timeWindows.length) {
+                    $timeWindowRows.append(
+                        $('<tr>').append($('<td colspan="8">').text('No approved fresh-entry time-window observations.'))
+                    );
+                }
+                $('#fresh-entry-time-window-block').toggle(timeWindows.length > 0);
                 $('#fresh-entry-performance').show();
             }
 
@@ -1073,6 +1135,28 @@ function loadSessionStudy(loadId = accuracyLoadGeneration, symbol = currentSymbo
             (close.valid_days || 0) + '/' +
             (d.market_days || 0) + ' valid days'
         );
+
+        var $windowRows = $('#ss-time-windows').empty();
+        (d.intraday_time_windows || []).forEach(function(windowRow) {
+            var $tr = $('<tr>');
+            [
+                windowRow.label || '--',
+                windowRow.up_days || 0,
+                windowRow.down_days || 0,
+                windowRow.neutral_days || 0,
+                windowRow.choppy_days || 0,
+                windowRow.average_move_pct != null ? Number(windowRow.average_move_pct).toFixed(2) + '%' : '--',
+                windowRow.average_range_pct != null ? Number(windowRow.average_range_pct).toFixed(2) + '%' : '--',
+                (windowRow.valid_days || 0) + '/' + (windowRow.days || 0) +
+                    (windowRow.insufficient_data ? ' · insufficient' : '')
+            ].forEach(function(value) {
+                $tr.append($('<td>').text(String(value)));
+            });
+            $windowRows.append($tr);
+        });
+        if (!(d.intraday_time_windows || []).length) {
+            $windowRows.append($('<tr>').append($('<td colspan="8">').text('No intraday window observations available.')));
+        }
 
         var calls = Number(late.actionable_call_count || 0);
         $('#ss-calls').text(calls);
@@ -1224,6 +1308,17 @@ function loadIndicatorAccuracy(loadId = accuracyLoadGeneration, symbol = current
         .done(function(d) {
             if (loadId !== accuracyLoadGeneration) return;
             window.__indicatorAccuracy = d.indicators || [];
+            const coverage = d.price_coverage || {};
+            $('#indicator-coverage').text(
+                'Strict 60m spot alignment: ' +
+                (coverage.valid_price_pairs || 0) + ' valid price pairs / ' +
+                (coverage.analysis_rows_considered || 0) + ' eligible analysis rows; ' +
+                (coverage.missing_base_price || 0) + ' missing entry-time prices; ' +
+                (coverage.missing_target_price || 0) + ' missing 60m prices; ' +
+                (coverage.flat_move_observations || 0) + ' flat moves excluded from directional hit rate. ' +
+                'Maximum snapshot age: ' + (coverage.max_snapshot_age_minutes || 5) +
+                ' minutes. Wider/stale snapshots are not used.'
+            );
             const body = $('#indicator-table tbody').empty();
             (d.indicators || []).forEach(function(ind) {
                 const nonDirectional = ind.metric_type === 'non_directional';

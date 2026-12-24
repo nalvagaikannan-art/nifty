@@ -6,7 +6,7 @@
     <h2>📋 Call Tracker — வாய்ப்பு, அனுமதி &amp; முடிவுகள்</h2>
     <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center">
       <select id="ct-symbol" aria-label="Symbol">
-        <option value="ALL">All 4 symbols</option>
+        
         <option value="NIFTY">NIFTY</option>
         <option value="BANKNIFTY">BANKNIFTY</option>
         <option value="FINNIFTY">FINNIFTY</option>
@@ -64,7 +64,7 @@
     <div class="ct-op-filters" aria-label="வாய்ப்பு பட்டியல் வடிகட்டிகள்">
       <label>Exchange <select id="op-exchange"><option value="ALL">அனைத்தும்</option><option value="NSE">NSE</option><option value="BSE">BSE</option><option value="MCX">MCX</option></select></label>
       <label>Segment <select id="op-segment"><option value="ALL">அனைத்தும்</option><option value="INDEX_OPTIONS">Index Options</option><option value="INDEX_OPTION">Index Option</option><option value="COMMODITY_FUTURES">Commodity Futures</option><option value="STOCK_OPTIONS">Stock Options</option><option value="STOCK_FUTURES">Stock Futures</option></select></label>
-      <label>Symbol <input id="op-symbol" type="text" placeholder="எ.கா. NIFTY / GOLD" /></label>
+      <label>Global Index <input id="op-symbol" type="text" value="NIFTY" readonly /></label>
       <label>Entry அனுமதி <select id="op-risk"><option value="ALL">அனைத்தும்</option><option value="APPROVED">அனுமதி</option><option value="DENIED">மறுக்கப்பட்டது</option><option value="UNASSESSED">மதிப்பிடப்படவில்லை</option></select></label>
     </div>
     <div style="overflow-x:auto">
@@ -129,6 +129,9 @@
   const $opSegment = $('#op-segment');
   const $opSymbol = $('#op-symbol');
   const $opRisk = $('#op-risk');
+  const initialIndex = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
+  $symbol.val(initialIndex);
+  $opSymbol.val(initialIndex).prop('readonly', true).prop('disabled', true);
   let allCalls = [];
   let requestGeneration = 0;
   let notificationFilterKey = null;
@@ -331,7 +334,7 @@
     const params = new URLSearchParams({days:String(days),limit:'200'});
     if ($opExchange.val() !== 'ALL') params.set('exchange',$opExchange.val());
     if ($opSegment.val() !== 'ALL') params.set('segment',$opSegment.val());
-    if ($opSymbol.val().trim()) params.set('symbol',$opSymbol.val().trim());
+    params.set('symbol', $symbol.val() || initialIndex);
     if ($opRisk.val() !== 'ALL') params.set('risk_status',$opRisk.val());
     $.getJSON('/api/accuracy/opportunities?' + params.toString())
       .done(function(data){
@@ -426,8 +429,10 @@
   });
 
   $('#ct-refresh').on('click', loadTracker);
-  $opExchange.add($opSegment).add($opSymbol).add($opRisk).on('change input',function(){loadOpportunities($days.val());});
-  $symbol.add($days).on('change', loadTracker);
+  $opExchange.add($opSegment).add($opRisk).on('change input',function(){loadOpportunities($days.val());});
+  $symbol.on('change', function(){ if(window.NiftyIndexContext) window.NiftyIndexContext.set($(this).val()); loadTracker(); });
+  $days.on('change', loadTracker);
+  if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){ $symbol.val(sym); $opSymbol.val(sym); loadTracker(); });
   $filter.on('change', renderRows);
 
   loadTracker();

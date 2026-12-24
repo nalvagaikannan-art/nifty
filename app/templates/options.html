@@ -66,7 +66,7 @@
 </style>
 
 <script>
-    let currentSymbol = 'NIFTY';
+    let currentSymbol = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
     let currentExpiry = '';
     let optionChainRequestId = 0;
     let activeOptionChainRequest = null;
@@ -84,10 +84,16 @@
     }
 
     $(document).ready(function() {
+        $('#symbol-select').val(currentSymbol);
         loadFnoStockOptions('#symbol-select');
         loadOptionChain(currentSymbol, '');
+        if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
+            currentSymbol = sym; $('#symbol-select').val(sym); currentExpiry = '';
+            $('#expiry-select').hide().find('option:not(:first)').remove(); loadOptionChain(currentSymbol, '');
+        });
         $('#symbol-select').on('change', function() {
             currentSymbol = $(this).val();
+            if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSymbol);
             currentExpiry = '';
             $('#expiry-select').hide().find('option:not(:first)').remove();
             loadOptionChain(currentSymbol, '');

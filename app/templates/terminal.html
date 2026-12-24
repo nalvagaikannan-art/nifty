@@ -1714,7 +1714,10 @@ font-weight: 700;
             ALERT_HISTORY: 20,
         };
 
-        let currentSym = 'NIFTY';
+        const INDEX_CONTEXT_KEY = 'niftyProSelectedIndexV1';
+        const INDEX_CONTEXT_VALID = ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'];
+        function readGlobalIndex(){ try { const v=String(localStorage.getItem(INDEX_CONTEXT_KEY)||'').toUpperCase(); return INDEX_CONTEXT_VALID.includes(v)?v:'NIFTY'; } catch(_) { return 'NIFTY'; } }
+        let currentSym = readGlobalIndex();
         let alertHistory = [];
         let lastData = null;
 
@@ -2550,6 +2553,7 @@ font-weight: 700;
                 dom.symPills.forEach(b => b.className = 'sym-pill');
                 this.className = 'sym-pill on';
                 currentSym = this.dataset.sym;
+                try { localStorage.setItem(INDEX_CONTEXT_KEY, currentSym); } catch(_) {}
                 loadAll();
             });
         });
@@ -2563,6 +2567,13 @@ font-weight: 700;
            INIT
            ═══════════════════════════════════════════════ */
         loadAll();
+
+        dom.symPills.forEach(b => { b.className = b.dataset.sym === currentSym ? 'sym-pill on' : 'sym-pill'; });
+        window.addEventListener('storage', function(event){
+            if(event.key !== INDEX_CONTEXT_KEY) return;
+            const next = readGlobalIndex(); if(next === currentSym) return;
+            currentSym = next; dom.symPills.forEach(b => { b.className = b.dataset.sym === currentSym ? 'sym-pill on' : 'sym-pill'; }); loadAll();
+        });
 
         // Auto refresh every 30s
         function terminalIsNseMarketHoursNow(){
