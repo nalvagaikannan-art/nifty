@@ -46,7 +46,13 @@ logger = logging.getLogger(__name__)
 
 # Spec §29: evaluate at 5 / 10 / 15 / 30 / 60 minutes after the signal.
 HORIZONS_MINUTES = [5, 10, 15, 30, 60]
-SPOT_HORIZON_TOLERANCE_MIN = 10    # max age of historical spot snapshot
+SPOT_HORIZON_TOLERANCE_MIN = 5     # strict maximum age for the event-time spot anchor
+HORIZON_TARGET_TOLERANCE_MIN = {5: 2, 10: 3, 15: 5, 30: 5, 60: 5}
+
+
+def _horizon_target_tolerance(horizon_minutes: int) -> int:
+    """Use tighter as-of matching for short horizons to avoid misgrading."""
+    return HORIZON_TARGET_TOLERANCE_MIN.get(int(horizon_minutes), 5)
 NEUTRAL_BAND_PCT = 0.05            # move smaller than this = "flat", not graded
 MIN_SIGNALS_FOR_CONFIDENCE = 5
 
@@ -296,7 +302,7 @@ async def calibrate_confidence(
             prices,
             price_timestamps,
             target,
-            SPOT_HORIZON_TOLERANCE_MIN,
+            _horizon_target_tolerance(horizon_minutes),
         )
 
         if price_later is None or price_later <= 0:
@@ -888,14 +894,14 @@ async def compute_signal_accuracy(
                 prices,
                 price_timestamps,
                 target,
-                SPOT_HORIZON_TOLERANCE_MIN,
+                _horizon_target_tolerance(h),
             )
 
             if price_later is None or price_later <= 0:
                 price_later = _asof_completed_ohlc_price(
                     intraday_rows,
                     target,
-                    SPOT_HORIZON_TOLERANCE_MIN,
+                    _horizon_target_tolerance(h),
                 )
 
             if price_later is None or price_later <= 0:
@@ -1731,7 +1737,7 @@ async def compute_premium_accuracy(
                 spot_prices,
                 spot_timestamps,
                 headline_target,
-                SPOT_HORIZON_TOLERANCE_MIN,
+                _horizon_target_tolerance(horizon_minutes),
                 intraday_rows,
             )
 

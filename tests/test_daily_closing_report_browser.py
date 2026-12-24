@@ -21,7 +21,7 @@ def _report_loader():
     return marker + loader + "\n}"
 
 
-def _render_report(payload):
+def _render_report(payload, selected_symbol="NIFTY"):
     html = """<!doctype html><html><body>
       <div id="daily-closing-report-status"></div>
       <div id="daily-closing-report-content" style="display:none"></div>
@@ -44,6 +44,7 @@ def _render_report(payload):
             )
             page.goto("http://example.test/accuracy")
             page.add_script_tag(path=str(JQUERY))
+            page.evaluate("symbol => { window.currentSymbol = symbol; }", selected_symbol)
             page.add_script_tag(content=_report_loader())
             page.evaluate("loadDailyClosingReport()")
             return {
@@ -56,7 +57,7 @@ def _render_report(payload):
             browser.close()
 
 
-def test_daily_closing_report_browser_renders_four_indices_and_historical_disclaimer():
+def test_daily_closing_report_browser_renders_selected_index_and_historical_disclaimer():
     payload = {
         "status": "available",
         "report_date_ist": "2026-12-22",
@@ -89,8 +90,10 @@ def test_daily_closing_report_browser_renders_four_indices_and_historical_discla
     }
 
     rendered = _render_report(payload)
-    for symbol in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"):
-        assert symbol in rendered["content"]
+    assert "NIFTY" in rendered["content"]
+    assert "BANKNIFTY" not in rendered["content"]
+    assert "FINNIFTY" not in rendered["content"]
+    assert "SENSEX" not in rendered["content"]
     assert "Report date (IST): 2026-12-22" in rendered["status"]
     assert "approved 3 · denied 2 · HOLD 1" in rendered["content"]
     assert "Historical matured outcomes only; not a current recommendation." in rendered["content"]
@@ -127,7 +130,7 @@ def test_daily_closing_report_browser_escapes_untrusted_report_text():
         },
     }
 
-    rendered = _render_report(payload)
+    rendered = _render_report(payload, selected_symbol="<script>bad()</script>")
     assert "<img" not in rendered["html"]
     assert "<script>" not in rendered["html"]
     assert "&lt;script&gt;bad()&lt;/script&gt;" in rendered["html"]

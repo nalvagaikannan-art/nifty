@@ -8,6 +8,7 @@ from app.database import AsyncSessionLocal
 from app.models import CandidateForwardOutcome, OpportunityLedger
 
 router = APIRouter()
+VALID_INDEX_SYMBOLS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
 
 
 def _utc(value):
@@ -83,16 +84,23 @@ def _valid_price_levels(levels, action):
 async def calls_snapshot(
     hours: int = Query(24, ge=1, le=168),
     limit: int = Query(500, ge=1, le=500),
+    symbol: str = Query("ALL", min_length=1, max_length=16),
 ):
     """Return the latest stored opportunity observations; never generates signals."""
+    selected_symbol = str(symbol or "ALL").strip().upper()
+    if selected_symbol != "ALL" and selected_symbol not in VALID_INDEX_SYMBOLS:
+        raise HTTPException(status_code=400, detail="Unsupported index symbol")
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         async with AsyncSessionLocal() as session:
+            statement = select(OpportunityLedger).where(
+                OpportunityLedger.timestamp >= cutoff.replace(tzinfo=None)
+            )
+            if selected_symbol != "ALL":
+                statement = statement.where(OpportunityLedger.symbol == selected_symbol)
             result = await session.execute(
-                select(OpportunityLedger)
-                .where(OpportunityLedger.timestamp >= cutoff.replace(tzinfo=None))
-                .order_by(OpportunityLedger.timestamp.desc(), OpportunityLedger.id.desc())
+                statement.order_by(OpportunityLedger.timestamp.desc(), OpportunityLedger.id.desc())
                 .limit(limit)
             )
             rows = list(result.scalars().all())

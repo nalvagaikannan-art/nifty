@@ -67,6 +67,10 @@
   const hdr = () => { const h={'Content-Type':'application/json'}; const p=$('pro-pin').value; if(p) h['X-Order-Pin']=p; return h; };
   async function api(path, opt){ const r = await fetch('/api/pro'+path, opt); let j={}; try{ j=await r.json(); }catch(e){} if(!r.ok) throw new Error(JSON.stringify(j.detail||j)); return j; }
   const say = (t,bad) => { $('pro-msg').textContent=t; $('pro-msg').className = bad?'pro-warn pro-bad':'pro-warn'; };
+  const proSymbol = $('pro-symbol');
+  proSymbol.value = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
+  proSymbol.addEventListener('change', function(){ if(window.NiftyIndexContext) window.NiftyIndexContext.set(this.value); });
+  if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){ proSymbol.value=sym; loadSignals(); });
 
   async function loadStatus(){
     try{ const s = await api('/status'); const b=$('pro-mode');

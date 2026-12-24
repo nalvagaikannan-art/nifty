@@ -2527,6 +2527,13 @@ def run_decision_engine(market_data: Dict) -> Dict:
         # trend indicators mattered more/less today.
         "market_regime":         regime,
         "market_regime_confidence": regime_info.get("confidence", "LOW"),
+        "market_regime_intraday_window": regime_info.get("intraday_window", "UNKNOWN"),
+        "market_regime_intraday_window_label": regime_info.get("intraday_window_label", ""),
+        "market_regime_intraday_window_ta": regime_info.get("intraday_window_ta", ""),
+        "market_regime_fresh_entry_time_blocked": bool(regime_info.get("fresh_entry_time_blocked", False)),
+        "market_regime_neutral_state": regime_info.get("neutral_state", "UNKNOWN"),
+        "market_regime_neutral_detected": bool(regime_info.get("neutral_detected", False)),
+        "market_regime_directional_entry_allowed": bool(regime_info.get("directional_entry_allowed", False)),
         "session_context":       session_context,
         "market_regime_reasons": regime_info.get("reasons", []),
         "market_regime_reasons_ta": regime_info.get("reasons_ta", []),

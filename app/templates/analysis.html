@@ -575,7 +575,7 @@ $(function() {
     .css({marginTop:'1rem', marginBottom:0, padding:'1rem 0 0',
           border:0, borderTop:'1px solid var(--border)'});
 
-var curSym   = 'NIFTY';
+var curSym   = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 var apiCache = {};
 var analysisLoadSeq = 0;
 
@@ -2021,6 +2021,11 @@ function renderDataQuality(dq){
   analysisFastSpotRefresh();
   var analysisFastSpotTimer = setInterval(analysisFastSpotRefresh, 1000);
 
+  $('.sym-tab[data-sym]').removeClass('active').filter('[data-sym="' + curSym + '"]').addClass('active');
+  if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
+    curSym = sym; curExpiry = ''; $('.sym-tab[data-sym]').removeClass('active').filter('[data-sym="' + sym + '"]').addClass('active');
+    $('#expiry-select').hide().val(''); $('#expiry-resolved-label').text(''); loadAll(curSym,true,'');
+  });
   // Start initial analysis after timers are registered.
   setTimeout(function(){
     loadAll(curSym);
@@ -2048,6 +2053,7 @@ $('#fno-stock-select').on('change',function(){
 $('.sym-tab').on('click',function(){
   $('.sym-tab').removeClass('active'); $(this).addClass('active');
   curSym=$(this).data('sym');
+  if(window.NiftyIndexContext) window.NiftyIndexContext.set(curSym);
   curExpiry='';               // different symbol → different expiry calendar, back to nearest
   $('#expiry-select').hide().val('');
   $('#expiry-resolved-label').text('');

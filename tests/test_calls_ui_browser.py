@@ -60,7 +60,7 @@ def test_calls_refresh_guard_visibility_and_resume():
             page.evaluate("window.__setVisibility('hidden')")
             page.evaluate("window.__resolveFetch(0)")
             page.get_by_text(
-                "Loaded 0 latest opportunity observations."
+                "Loaded 0 latest NIFTY opportunity observations."
             ).wait_for()
             page.wait_for_timeout(100)
             assert page.evaluate("window.__fetchCount") == 1

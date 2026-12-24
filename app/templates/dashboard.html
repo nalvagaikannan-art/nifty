@@ -1546,7 +1546,7 @@
 //        /api/dashboard/snapshot/{sym} (spot+metrics)
 // ═══════════════════════════════════════════════════
 
-var ltSym = 'NIFTY';
+var ltSym = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 var ltLoading = false;
 var ltLastData = null;
 var ltLastAI = null;   // BUG FIX: /api/analysis/ai response, kept around so
@@ -2008,6 +2008,11 @@ function ltSetSym(btn, sym){
   var stockSelect = document.getElementById('lt-stock-select');
   if(stockSelect && stockSelect.value !== sym) stockSelect.value = '';
   ltSym = sym;
+  if(window.NiftyIndexContext) window.NiftyIndexContext.set(sym);
+  document.querySelectorAll('.lt-sym-btn[data-sym]').forEach(function(b){
+    b.classList.toggle('active', b.dataset.sym === sym);
+    b.setAttribute('aria-pressed', b.dataset.sym === sym ? 'true' : 'false');
+  });
   ltUpdateWatchlistSelection();
   document.getElementById('lt-sym-name').textContent = sym === 'NIFTY' ? 'NIFTY 50' : sym;
   ltLoadSignalHistory();
@@ -2955,9 +2960,33 @@ function ltRenderCompare(d){
   }
 }
 
+function ltMarketTimingSummary(d){
+  var parts = [];
+  var label = String(d.market_regime_intraday_window_ta || d.market_regime_intraday_window_label || '').trim();
+  if(label) parts.push('நேரப்பகுதி: ' + label);
+  if(d.market_regime_fresh_entry_time_blocked === true){
+    parts.push('இந்த நேரத்தில் புதிய Entry வேண்டாம்');
+  }
+  if(d.market_regime_neutral_detected === true){
+    parts.push('சந்தை Neutral — திசை தெளிவில்லை');
+  } else if(String(d.market_regime_neutral_state || '').toUpperCase() === 'UNKNOWN'){
+    parts.push('Neutral நிலையை மதிப்பிட indicator data போதவில்லை');
+  }
+
+  var lifecycle = String(d.signal_lifecycle || '').toUpperCase();
+  var confirmations = Number(d.signal_confirmations || 0);
+  if(lifecycle === 'WATCH_CALL'){
+    parts.push('Early Move Watch: மேல்நோக்கிய ஆரம்ப அறிகுறி; ' + confirmations + '/3 confirmation. இது BUY அல்ல.');
+  } else if(lifecycle === 'WATCH_PUT'){
+    parts.push('Early Move Watch: கீழ்நோக்கிய ஆரம்ப அறிகுறி; ' + confirmations + '/3 confirmation. இது BUY அல்ல.');
+  }
+  return parts.join(' · ');
+}
+
 function ltRenderReasons(d){
   var el = document.getElementById('lt-reasons');
   if(!el) return;
+  var timingSummary = ltMarketTimingSummary(d);
 
   // A non-actionable/blocked snapshot must not display directional reasons as a fresh signal.
   // BLOCKED_DIRECTIONAL_REASONS_GUARD_V18_14_7_26_13
@@ -2986,6 +3015,9 @@ function ltRenderReasons(d){
       .slice(0,4);
 
     var blockedHtml = '<div class="lt-reason-row"><span class="lt-reason-icon">&#9898;</span><span class="lt-reason-text">புதிய Entry அனுமதிக்கப்படவில்லை. Directional factors fresh-entry signal ஆகக் காட்டப்படவில்லை.</span></div>';
+    if(timingSummary){
+      blockedHtml = '<div class="lt-reason-row"><span class="lt-reason-icon">&#128337;</span><span class="lt-reason-text">' + ltEsc(timingSummary) + '</span></div>' + blockedHtml;
+    }
     blockedReasons.forEach(function(r){
       blockedHtml += '<div class="lt-reason-row">' +
         '<span class="lt-reason-icon">&#9888;</span>' +
@@ -2997,7 +3029,7 @@ function ltRenderReasons(d){
 
   var cf = d.confluence || {};
   var factors = Array.isArray(cf.factors) ? cf.factors : [];
-  var html = '';
+  var html = timingSummary ? '<div class="lt-reason-row"><span class="lt-reason-icon">&#128337;</span><span class="lt-reason-text">' + ltEsc(timingSummary) + '</span></div>' : '';
 
   var bulls = factors.filter(function(f){
     return f && f.direction === 'bullish' && Number(f.score) > 0;
@@ -3617,6 +3649,12 @@ function ltFastSpotRefresh(){
 ltFastSpotRefresh();
 ltFastSpotInterval = setInterval(ltFastSpotRefresh, 1000);
 
+// Restore the persisted global index before the first dashboard request.
+document.querySelectorAll('.lt-sym-btn[data-sym]').forEach(function(b){
+  b.classList.toggle('active', b.dataset.sym === ltSym);
+  b.setAttribute('aria-pressed', b.dataset.sym === ltSym ? 'true' : 'false');
+});
+if(window.NiftyIndexContext){ window.NiftyIndexContext.onStorage(function(sym){ ltSetSym(null, sym); }); }
 // Initial load
 ltLoadSignalHistory();
 ltRefresh();

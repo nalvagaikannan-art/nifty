@@ -33,3 +33,16 @@ def test_indicator_horizon_accepts_exact_nse_close():
 
 def test_indicator_horizon_rejects_after_nse_close():
     assert _indicator_horizon_in_session(datetime(2026, 10, 14, 9, 1)) is False
+
+
+def test_indicator_accuracy_uses_strict_five_minute_snapshot_tolerance():
+    from app.services import accuracy_engine
+
+    assert accuracy_engine.HORIZON_TOLERANCE_MIN == 5
+    target = datetime(2026, 10, 14, 10, 0)
+    prices = [(target - timedelta(minutes=6), 100.0)]
+    assert _nearest_price(
+        prices,
+        target,
+        max_gap_minutes=accuracy_engine.HORIZON_TOLERANCE_MIN,
+    ) is None

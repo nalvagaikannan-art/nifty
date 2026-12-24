@@ -210,6 +210,95 @@ def _grades(values: List[str]) -> Dict:
     }
 
 
+
+# IST windows used to compare matured, risk-approved option-premium outcomes.
+FRESH_ENTRY_TIME_WINDOWS = (
+    ("opening_discovery", "09:15–09:30", 9 * 60 + 15, 9 * 60 + 30),
+    ("opening_confirmation", "09:30–09:45", 9 * 60 + 30, 9 * 60 + 45),
+    ("morning_setup", "09:45–10:30", 9 * 60 + 45, 10 * 60 + 30),
+    ("morning_trend", "10:30–12:00", 10 * 60 + 30, 12 * 60),
+    ("midday", "12:00–13:30", 12 * 60, 13 * 60 + 30),
+    ("afternoon", "13:30–14:30", 13 * 60 + 30, 14 * 60 + 30),
+    ("late_session", "14:30–15:00", 14 * 60 + 30, 15 * 60),
+    ("closing", "15:00–15:30", 15 * 60, 15 * 60 + 30),
+)
+FRESH_ENTRY_WINDOW_MIN_GRADED = 30
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _fresh_entry_window_key(timestamp):
+    """Map a persisted UTC event timestamp to its NSE IST time window."""
+    try:
+        value = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    local = value.astimezone(_IST)
+    minute = local.hour * 60 + local.minute
+    for key, _label, start, end in FRESH_ENTRY_TIME_WINDOWS:
+        if start <= minute < end or (key == "closing" and minute == end):
+            return key
+    return None
+
+
+def _summarize_fresh_entry_time_windows(results):
+    """Summarize approved independent contract episodes; never rank weak samples."""
+    output = []
+    actions = ("BUY CE", "BUY PE", "SELL CE", "SELL PE")
+    for key, label, _start, _end in FRESH_ENTRY_TIME_WINDOWS:
+        rows = [
+            row for row in results
+            if _fresh_entry_window_key(row.get("timestamp")) == key
+        ]
+        graded = [
+            row for row in rows
+            if row.get("status") == "graded"
+            and row.get("premium_net_return_pct") is not None
+        ]
+        net_values = [float(row["premium_net_return_pct"]) for row in graded]
+        action_summaries = {}
+        for action in actions:
+            selected = [
+                row for row in graded
+                if str(row.get("action") or "").upper().strip() == action
+            ]
+            values = [float(row["premium_net_return_pct"]) for row in selected]
+            action_summaries[action] = {
+                "graded_samples": len(selected),
+                "average_net_return_pct": (
+                    round(sum(values) / len(values), 4) if values else None
+                ),
+                "net_grading": _grades([
+                    row.get("premium_net_grade") for row in selected
+                    if row.get("premium_net_grade") in ("correct", "wrong", "flat")
+                ]),
+                "insufficient_data": len(selected) < FRESH_ENTRY_WINDOW_MIN_GRADED,
+            }
+        output.append({
+            "key": key,
+            "label": label,
+            "independent_approved_episodes": len(rows),
+            "graded_samples": len(graded),
+            "pending_samples": sum(row.get("status") == "pending" for row in rows),
+            "missing_price_samples": sum(row.get("status") == "no_data" for row in rows),
+            "session_unavailable_samples": sum(
+                row.get("status") == "session_unavailable" for row in rows
+            ),
+            "average_net_return_pct": (
+                round(sum(net_values) / len(net_values), 4) if net_values else None
+            ),
+            "net_grading": _grades([
+                row.get("premium_net_grade") for row in graded
+                if row.get("premium_net_grade") in ("correct", "wrong", "flat")
+            ]),
+            "by_action": action_summaries,
+            "minimum_graded_samples": FRESH_ENTRY_WINDOW_MIN_GRADED,
+            "insufficient_data": len(graded) < FRESH_ENTRY_WINDOW_MIN_GRADED,
+        })
+    return output
+
+
 def _raw_expiry_matches(raw_value, requested_expiry):
     """Mirror expiry_matches() for one already-stored raw expiry value."""
     canonical = canonical_expiry(requested_expiry)
@@ -870,6 +959,9 @@ async def compute_ledger_performance(
                     ) if fresh_net_pnl else None,
                 },
             },
+            "intraday_time_windows": _summarize_fresh_entry_time_windows(
+                fresh_entry_contract_episode_results
+            ),
             "contract_episode_results": fresh_entry_contract_episode_results,
         },
         "episodes": episodes,

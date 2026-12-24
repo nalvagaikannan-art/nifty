@@ -648,6 +648,13 @@ async def build_ai_analysis(
     # Review #4: market-regime-adaptive weighting result — see decision_engine.py.
     result["market_regime"]          = dec.get("market_regime", "unknown")
     result["market_regime_confidence"] = dec.get("market_regime_confidence", "LOW")
+    result["market_regime_intraday_window"] = dec.get("market_regime_intraday_window", "UNKNOWN")
+    result["market_regime_intraday_window_label"] = dec.get("market_regime_intraday_window_label", "")
+    result["market_regime_intraday_window_ta"] = dec.get("market_regime_intraday_window_ta", "")
+    result["market_regime_fresh_entry_time_blocked"] = dec.get("market_regime_fresh_entry_time_blocked", False)
+    result["market_regime_neutral_state"] = dec.get("market_regime_neutral_state", "UNKNOWN")
+    result["market_regime_neutral_detected"] = dec.get("market_regime_neutral_detected", False)
+    result["market_regime_directional_entry_allowed"] = dec.get("market_regime_directional_entry_allowed", False)
     result["market_regime_reasons"]  = dec.get("market_regime_reasons", [])
     result["market_regime_reasons_ta"] = dec.get("market_regime_reasons_ta", [])
     result["market_regime_no_trade_reason_ta"] = dec.get("market_regime_no_trade_reason_ta", "")

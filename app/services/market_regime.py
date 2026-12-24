@@ -27,6 +27,8 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 import logging
 
+from app.services.intraday_context import assess_neutral_market, classify_intraday_window
+
 try:
     from app.utils.helpers import expiry_filter as _expiry_filter
 except ImportError:
@@ -86,6 +88,12 @@ def _market_reason_ta(reason):
 
     if text.startswith("Closing 30 min"):
         return "சந்தை முடிவதற்கு முன் உள்ள கடைசி 30 நிமிடங்கள். புதிய Signal செயல்படுவதற்கான நேரம் குறைவாக இருப்பதால் புதிய Entry-ஐத் தவிர்க்கவும்."
+
+    if text.startswith("Neutral market:"):
+        return "சந்தையில் தெளிவான திசை இல்லை. Trend பலவீனமாகவும் குறியீடுகள் சமநிலையிலும் உள்ளன; புதிய Entry வேண்டாம்."
+
+    if text.startswith("Market session is closed"):
+        return "NSE சந்தை நேரம் இல்லை. புதிய Entry அனுமதிக்கப்படாது."
 
     m = re.fullmatch(r"Session: (.+) — market may be closed", text)
     if m:
@@ -196,6 +204,18 @@ def classify_market_regime(market_data: Dict, confluence: Dict = None) -> Dict:
     atr_pct  = (atr / spot * 100) if spot > 0 and atr > 0 else 0
     gap_pct  = ((spot - prev_close) / prev_close * 100) if prev_close > 0 and spot > 0 else 0
     session  = _time_session()
+    now_ist = datetime.now(_IST)
+    timing = classify_intraday_window(now_ist)
+    # Keep the established session clock as the single gate authority; this
+    # also makes callers/tests that inject a session deterministic.
+    timing["fresh_entry_time_blocked"] = session in (
+        "PRE_MARKET", "OPENING", "CLOSING", "POST_MARKET"
+    )
+    if not timing["fresh_entry_time_blocked"]:
+        timing["fresh_entry_time_reason"] = ""
+    elif session in ("PRE_MARKET", "POST_MARKET"):
+        timing["fresh_entry_time_reason"] = "Market session is closed."
+    neutral_context = assess_neutral_market(tech, spot)
 
     reasons: List[str] = []
     no_trade = False
@@ -216,6 +236,13 @@ def classify_market_regime(market_data: Dict, confluence: Dict = None) -> Dict:
             "hard_no_trade":         True,
             "no_trade_reason":       "Market closed",
             "session":               session,
+            "intraday_window":       timing["key"],
+            "intraday_window_label": timing["label"],
+            "intraday_window_ta":    timing["label_ta"],
+            "fresh_entry_time_blocked": timing["fresh_entry_time_blocked"],
+            "neutral_state":         neutral_context["state"],
+            "neutral_detected":      neutral_context["is_neutral"],
+            "directional_entry_allowed": False,
             "days_to_expiry":        days_to_exp,
             "atr_pct":               atr_pct,
             "gap_pct":               gap_pct,
@@ -226,6 +253,10 @@ def classify_market_regime(market_data: Dict, confluence: Dict = None) -> Dict:
     # ── Priority 1b: Pre/Post market (warn only — market_open is the authority) ──
     if session in ("PRE_MARKET", "POST_MARKET"):
         reasons.append(f"Session: {session} — market may be closed")
+        if timing["fresh_entry_time_blocked"]:
+            no_trade = True
+            no_trade_reason = timing["fresh_entry_time_reason"] or "Market session is closed."
+            reasons.append(no_trade_reason)
 
     # ── Priority 2: Opening volatility (9:15–9:45) ───────────────────────
     if session == "OPENING":
@@ -250,6 +281,14 @@ def classify_market_regime(market_data: Dict, confluence: Dict = None) -> Dict:
         no_trade = True
         no_trade_reason = f"VIX {vix:.1f} > 30 — extreme fear, unpredictable moves"
         reasons.append(f"⚠️ {no_trade_reason}")
+
+    # ── Priority 3b: Confirmed neutral tape ───────────────────────────────
+    # Require ADX, DI balance, RSI and EMA convergence together. Missing
+    # indicators remain UNKNOWN and never manufacture a neutral verdict.
+    if neutral_context["is_neutral"] and not no_trade:
+        no_trade = True
+        no_trade_reason = neutral_context["reason"]
+        reasons.append(no_trade_reason)
 
     # ── Priority 4: Expiry high gamma ────────────────────────────────────
     if _is_expiry_week(days_to_exp):
@@ -375,6 +414,14 @@ def classify_market_regime(market_data: Dict, confluence: Dict = None) -> Dict:
         "no_trade_reason":        no_trade_reason,
         "no_trade_reason_ta":     _market_reason_ta(no_trade_reason) if no_trade_reason else "",
         "session":                session,
+        "intraday_window":        timing["key"],
+        "intraday_window_label":  timing["label"],
+        "intraday_window_ta":     timing["label_ta"],
+        "fresh_entry_time_blocked": timing["fresh_entry_time_blocked"],
+        "neutral_state":          neutral_context["state"],
+        "neutral_detected":       neutral_context["is_neutral"],
+        "neutral_reason":         neutral_context["reason"],
+        "directional_entry_allowed": option_buying_allowed and not timing["fresh_entry_time_blocked"],
         "days_to_expiry":         days_to_exp,
         "atr_pct":                round(atr_pct, 2),
         "gap_pct":                round(gap_pct, 2),

@@ -101,3 +101,64 @@ async def test_session_study_is_read_only_and_captures_1440_evidence(study_sessi
             await db.get(DailySignalLedger, 1)
         )
         assert row.outcome is None
+
+def test_session_study_asof_price_never_uses_future_snapshot():
+    from datetime import timedelta
+
+    target = session_study._to_ist("2026-10-06T09:30:00+05:30")
+    rows = [
+        (target - timedelta(minutes=2), 100.0),
+        (target + timedelta(minutes=1), 120.0),
+    ]
+    assert session_study._nearest_price(rows, target, tolerance_minutes=5) == 100.0
+
+
+def test_intraday_window_profile_labels_neutral_window():
+    from datetime import timedelta
+
+    day = session_study._to_ist("2026-10-06T09:15:00+05:30").date()
+    base = session_study._to_ist("2026-10-06T09:15:00+05:30")
+    rows = [
+        (base, 100.0),
+        (base + timedelta(minutes=7), 100.02),
+        (base + timedelta(minutes=15), 100.01),
+    ]
+    profiles = session_study._intraday_window_profile(rows, day)
+    opening = next(item for item in profiles if item["key"] == "opening_discovery")
+    assert opening["state"] == "NEUTRAL"
+    assert opening["observations"] == 3
+
+
+def test_intraday_window_aggregate_marks_small_samples_insufficient():
+    aggregate = session_study._aggregate_intraday_windows([
+        {"intraday_windows": {"opening_discovery": {
+            "state": "UP", "move_pct": 0.2, "range_pct": 0.3,
+        }}}
+    ])
+    opening = next(item for item in aggregate if item["key"] == "opening_discovery")
+    assert opening["valid_days"] == 1
+    assert opening["up_days"] == 1
+    assert opening["insufficient_data"] is True
+    assert opening["minimum_valid_days"] == 30
+
+
+@pytest.mark.asyncio
+async def test_exact_1530_snapshot_is_included_in_closing_window_profile(study_session, monkeypatch):
+    async with study_session() as db:
+        rows = [
+            MarketData(symbol="NIFTY", price=100, timestamp=session_study._to_ist("2026-10-05T15:25:00+05:30").astimezone(timezone.utc).replace(tzinfo=None)),
+            MarketData(symbol="NIFTY", price=101, timestamp=session_study._to_ist("2026-10-06T09:15:00+05:30").astimezone(timezone.utc).replace(tzinfo=None)),
+            MarketData(symbol="NIFTY", price=100, timestamp=session_study._to_ist("2026-10-06T15:20:00+05:30").astimezone(timezone.utc).replace(tzinfo=None)),
+            MarketData(symbol="NIFTY", price=99, timestamp=session_study._to_ist("2026-10-06T15:30:00+05:30").astimezone(timezone.utc).replace(tzinfo=None)),
+        ]
+        db.add_all(rows)
+        await db.commit()
+
+    monkeypatch.setattr(
+        session_study,
+        "now_utc_naive",
+        lambda: session_study._to_ist("2026-10-06T16:00:00+05:30").astimezone(timezone.utc).replace(tzinfo=None),
+    )
+    result = await session_study.compute_session_study("NIFTY", days=1)
+    assert result["closing_window"]["valid_days"] == 1
+    assert result["closing_window"]["move_average_pct"] == -1.0

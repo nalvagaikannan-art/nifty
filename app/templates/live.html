@@ -66,7 +66,7 @@
     </div>
 
 <script>
-let curSym = 'NIFTY';
+let curSym = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 let lastFetchTime = null;
 
 function pctBadge(v) {
@@ -479,6 +479,7 @@ function loadLive(sym) {
 }
 
 $(document).ready(function() {
+    $('.sym-tab[data-sym]').removeClass('active').filter('[data-sym="' + curSym + '"]').addClass('active');
     loadLive(curSym);
     loadLiveChart(curSym);
     function liveIsNseMarketHoursNow(){
@@ -503,9 +504,14 @@ $(document).ready(function() {
         $('.sym-tab').removeClass('active');
         $(this).addClass('active');
         curSym = $(this).data('sym');
+        if(window.NiftyIndexContext) window.NiftyIndexContext.set(curSym);
         liveChartDrawn = false;
         loadLive(curSym);
         loadLiveChart(curSym);
+    });
+    if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
+        curSym = sym; $('.sym-tab[data-sym]').removeClass('active').filter('[data-sym="' + sym + '"]').addClass('active');
+        liveChartDrawn = false; loadLive(curSym); loadLiveChart(curSym);
     });
     $('#retryBtn').on('click', function() { loadLive(curSym); loadLiveChart(curSym); });
 });
