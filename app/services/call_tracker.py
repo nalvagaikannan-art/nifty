@@ -6,6 +6,7 @@ Level touches are sampled-quote observations, not proof of an executed trade.
 import logging
 import math
 from datetime import datetime, time as dt_time, timedelta, timezone
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -401,7 +402,28 @@ async def compute_call_tracker(symbol="ALL", days=15):
     # Do not hold the ledger-read transaction open while replaying quote history.
     async with AsyncSessionLocal() as session:
         result = await session.execute(stmt)
-        rows = list(result.scalars().all())
+        # Materialize the fields used by replay before closing the session.
+        # Closing rolls back the read transaction and ORM instances must not
+        # be accessed after they become detached/expired.
+        rows = [
+            SimpleNamespace(
+                id=row.id,
+                timestamp=row.timestamp,
+                symbol=row.symbol,
+                action=row.action,
+                lifecycle=row.lifecycle,
+                option_type=row.option_type,
+                strike=row.strike,
+                expiry=row.expiry,
+                spot=row.spot,
+                entry_price=row.entry_price,
+                entry_snapshot=row.entry_snapshot,
+                option_ltp_snapshot=row.option_ltp_snapshot,
+                signal_strength=row.signal_strength,
+                confidence=row.confidence,
+            )
+            for row in result.scalars().all()
+        ]
 
     calls = []
     for row in rows:
