@@ -266,3 +266,4 @@ def test_call_tracker_closes_ledger_session_before_isolated_quote_replays(monkey
     assert payload["calls"][1]["evaluation"]["status"] == "T1_REACHED"
     assert "ledger_id=101" in caplog.text
     assert payload["summary"]["t1_before_stop"] == 1
+    assert payload["summary"]["no_matching_quotes"] == 1
