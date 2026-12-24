@@ -191,3 +191,78 @@ def test_hold_entries_keep_saved_levels_visible_for_context():
         "T2": 50.0,
         "T3": 35.0,
     }
+
+
+def test_call_tracker_closes_ledger_session_before_isolated_quote_replays(monkeypatch, caplog):
+    import asyncio
+    from datetime import timezone
+
+    import app.services.call_tracker as call_tracker
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = []
+    for row_id in (101, 102):
+        row = _row("BUY CE", "CONFIRMED_CALL", True)
+        row.id = row_id
+        row.timestamp = now - timedelta(minutes=2)
+        row.symbol = "NIFTY"
+        row.option_type = "CE"
+        row.strike = 25000.0
+        row.expiry = "29DEC2026"
+        row.spot = 25000.0
+        row.option_ltp_snapshot = 100.0
+        row.bid = 99.0
+        row.ask = 101.0
+        row.signal_strength = 70.0
+        row.confidence = 70.0
+        rows.append(row)
+
+    class _Result:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return rows
+
+    class _Session:
+        def __init__(self, result=None):
+            self.result = result
+            self.closed = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            self.closed = True
+
+        async def execute(self, statement):
+            return self.result
+
+    ledger_session = _Session(_Result())
+    replay_sessions = [_Session(), _Session()]
+    sessions = iter([ledger_session, *replay_sessions])
+    monkeypatch.setattr(call_tracker, "AsyncSessionLocal", lambda: next(sessions))
+
+    replayed_ids = []
+
+    async def _fake_replay(session, row, now_utc):
+        assert ledger_session.closed, "ledger transaction must close before quote replay"
+        assert session in replay_sessions
+        assert not session.closed
+        replayed_ids.append(row.id)
+        if row.id == 101:
+            raise RuntimeError("simulated quote-history failure")
+        return {"status": "T1_REACHED", "targets_before_stop": ["T1"]}
+
+    monkeypatch.setattr(call_tracker, "_replay_one", _fake_replay)
+
+    with caplog.at_level("ERROR", logger="app.services.call_tracker"):
+        payload = asyncio.run(call_tracker.compute_call_tracker("ALL", days=15))
+
+    assert replayed_ids == [101, 102]
+    assert all(session.closed for session in replay_sessions)
+    assert payload["count"] == 2
+    assert payload["calls"][0]["evaluation"]["status"] == "QUOTE_REPLAY_UNAVAILABLE"
+    assert payload["calls"][1]["evaluation"]["status"] == "T1_REACHED"
+    assert "ledger_id=101" in caplog.text
+    assert payload["summary"]["t1_before_stop"] == 1
