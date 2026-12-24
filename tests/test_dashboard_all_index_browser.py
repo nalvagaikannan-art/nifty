@@ -43,17 +43,9 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
         var symbol = url.split('/').pop().split('?')[0];
         window.__fetchCalls.push(symbol);
         return new Promise(function(resolve){
-          window.__resolve[symbol] = function(){
-            resolve({
-              ok:true,
-              json:function(){
-                return Promise.resolve({
-                  symbol:symbol,
-                  signal_action:'WAIT'
-                });
-              }
-            });
-          };
+          // Expose the native Promise resolver directly; this avoids testing
+          // an extra wrapper closure instead of the request lifecycle.
+          window.__resolve[symbol] = resolve;
         });
       };
 
@@ -105,7 +97,7 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
             ]
 
             # Resolve NIFTY alone. Other cards must remain pending.
-            page.evaluate("window.__resolve.NIFTY()")
+            page.evaluate("window.__resolve.NIFTY({ok:true,json:function(){return Promise.resolve({symbol:'NIFTY',signal_action:'WAIT'});}})")
             try:
                 page.wait_for_function(
                     "() => window.__items.some(x => x.symbol === 'NIFTY' && x.hasData)",
@@ -127,8 +119,8 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
             assert by_symbol["SENSEX"]["pending"] is True
 
             # Resolve BANKNIFTY and FINNIFTY independently.
-            page.evaluate("window.__resolve.BANKNIFTY()")
-            page.evaluate("window.__resolve.FINNIFTY()")
+            page.evaluate("window.__resolve.BANKNIFTY({ok:true,json:function(){return Promise.resolve({symbol:'BANKNIFTY',signal_action:'WAIT'});}})")
+            page.evaluate("window.__resolve.FINNIFTY({ok:true,json:function(){return Promise.resolve({symbol:'FINNIFTY',signal_action:'WAIT'});}})")
 
             page.wait_for_function(
                 "() => window.__items.filter(x => x.hasData).length === 3"
