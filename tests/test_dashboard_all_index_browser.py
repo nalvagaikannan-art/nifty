@@ -35,8 +35,29 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
       });
 
       var nativeSetTimeout = window.setTimeout.bind(window);
+      var nativeClearTimeout = window.clearTimeout.bind(window);
+      var timeoutCallbacks = {};
+      var nextTimeoutId = 1;
       window.setTimeout = function(fn, ms){
-        return nativeSetTimeout(fn, ms === 25000 ? 5000 : ms);
+        // Keep the production 25-second timeout deterministic in this test.
+        // The test triggers only the still-pending SENSEX timeout explicitly.
+        if(ms === 25000){
+          var id = nextTimeoutId++;
+          timeoutCallbacks[id] = fn;
+          return id;
+        }
+        return nativeSetTimeout(fn, ms);
+      };
+      window.clearTimeout = function(id){
+        delete timeoutCallbacks[id];
+        nativeClearTimeout(id);
+      };
+      window.__firePendingTimeouts = function(){
+        Object.keys(timeoutCallbacks).forEach(function(id){
+          var callback = timeoutCallbacks[id];
+          delete timeoutCallbacks[id];
+          callback();
+        });
       };
 
       window.fetch = function(url){
@@ -126,10 +147,12 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
                 "() => window.__items.filter(x => x.hasData).length === 3"
             )
 
-            # SENSEX remains unresolved and must time out on its own.
+            # SENSEX remains unresolved. Fire only its pending production
+            # timeout after the other three requests have cleared theirs.
+            page.evaluate("window.__firePendingTimeouts()")
             page.wait_for_function(
                 "() => window.__items.some(x => x.symbol === 'SENSEX' && x.error)",
-                timeout=7000,
+                timeout=5000,
             )
 
             # Wait for Promise.all and every per-symbol completion handler.
