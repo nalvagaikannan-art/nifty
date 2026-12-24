@@ -496,7 +496,9 @@ async def compute_call_tracker(symbol="ALL", days=15):
         ),
         "no_matching_quotes": sum(
             c["evaluation"].get("status") in (
-                "NO_MATCHING_SOURCE_QUOTES", "ENTRY_SOURCE_UNKNOWN"
+                "NO_MATCHING_SOURCE_QUOTES",
+                "ENTRY_SOURCE_UNKNOWN",
+                "QUOTE_REPLAY_UNAVAILABLE",
             ) for c in calls
         ),
     }
