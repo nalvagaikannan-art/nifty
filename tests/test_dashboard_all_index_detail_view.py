@@ -1,0 +1,57 @@
+from pathlib import Path
+
+
+DASHBOARD = Path("app/templates/dashboard.html").read_text(encoding="utf-8")
+
+
+def test_all_index_selector_opens_the_single_four_index_detail_board():
+    assert 'id="lt-all-index-select"' in DASHBOARD
+    assert 'onclick="ltShowAllIndexView()"' in DASHBOARD
+    assert 'id="lt-all-index-board"' in DASHBOARD
+    assert "function ltShowAllIndexView()" in DASHBOARD
+    assert "scrollIntoView({behavior:'smooth', block:'start'})" in DASHBOARD
+
+    board_start = DASHBOARD.index('id="lt-all-index-board"')
+    board_end = DASHBOARD.index('aria-label="Selected symbol signal history"', board_start)
+    board = DASHBOARD[board_start:board_end]
+    for symbol in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"):
+        assert symbol in board
+
+
+def test_all_index_cards_show_expanded_details_from_existing_read_only_payload():
+    assert "function ltAllSignalDetails(d, row)" in DASHBOARD
+    assert '<details class="lt-all-signal-details" open>' in DASHBOARD
+    for field in (
+        "d.signal_lifecycle",
+        "d.fresh_entry_allowed",
+        "d.entry_risk_authority",
+        "d.spot_data_source",
+        "d.spot_stale",
+        "d.technicals",
+        "d.technicals_daily",
+        "d.multi_timeframe",
+        "d.market_regime",
+        "d.confluence",
+        "d.pcr_quality",
+        "d.vix_quality",
+        "d.option_chain_valid",
+        "d.data_completeness_pct",
+        "d.warnings",
+    ):
+        assert field in DASHBOARD, f"ALL INDEX detail view is missing {field}"
+
+
+def test_all_index_detail_values_are_escaped_and_never_fabricated():
+    assert "ltEsc(ltAllDetailText(value))" in DASHBOARD
+    assert "return 'Not available';" in DASHBOARD
+    assert "score வெற்றி probability அல்ல" in DASHBOARD
+    assert "broker order இல்லை" in DASHBOARD
+    assert "ltAllSignalDetails((results.find(function(item){return item.symbol === r.symbol;}) || {}).data || {}, r)" in DASHBOARD
+
+
+def test_all_index_selector_does_not_change_global_selected_symbol():
+    start = DASHBOARD.index("function ltShowAllIndexView()")
+    end = DASHBOARD.index("function ltAllDetailText(value)", start)
+    handler = DASHBOARD[start:end]
+    assert "NiftyIndexContext.set" not in handler
+    assert "ltSym =" not in handler
