@@ -55,3 +55,15 @@ def test_all_index_selector_does_not_change_global_selected_symbol():
     handler = DASHBOARD[start:end]
     assert "NiftyIndexContext.set" not in handler
     assert "ltSym =" not in handler
+
+
+
+def test_all_index_board_remains_exactly_four_indices_even_when_a_stock_is_selected():
+    start = DASHBOARD.index("function ltRefreshAllSignals(")
+    end = DASHBOARD.index("function ltFetchJsonRetry(", start)
+    refresh = DASHBOARD[start:end]
+    assert "var signalSymbols = LT_SIGNAL_SYMBOLS.slice();" in refresh
+    assert "signalSymbols.push(ltSym)" not in refresh
+    assert "var LT_SIGNAL_SYMBOLS = ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'];" in DASHBOARD
+    assert "button.setAttribute('aria-pressed','true')" in DASHBOARD
+    assert "allIndexButton.setAttribute('aria-pressed','false')" in DASHBOARD
