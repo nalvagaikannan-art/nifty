@@ -85,3 +85,17 @@ def test_all_index_detail_exposes_authority_decision_and_position_risk_snapshot(
         "authority.snapshot.option_rr_ratio",
     ):
         assert field in DASHBOARD, f"Missing Entry Risk Authority detail: {field}"
+
+
+
+def test_all_index_detail_includes_risk_approved_contract_and_regime_explanation():
+    for field in (
+        "authority.snapshot.selected_contract",
+        "d.market_regime_no_trade_reason_ta",
+        "d.market_regime_reasons_ta",
+        "d.signal_reversal_confirmations",
+        "d.reversal_type",
+        "d.trade_confidence",
+        "d.margin",
+    ):
+        assert field in DASHBOARD, f"Missing detailed index context: {field}"
