@@ -1650,7 +1650,7 @@ function ltAllSignalClass(action){
 function ltShowAllIndexView(){
   var board = document.getElementById('lt-all-index-board');
   var button = document.getElementById('lt-all-index-select');
-  if(button) button.classList.add('active');
+  if(button){ button.classList.add('active'); button.setAttribute('aria-pressed','true'); }
   if(board) board.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
@@ -2042,11 +2042,9 @@ function ltRefreshAllSignals(forceRefresh, refreshToken, onItem){
     refreshToken = forceRefresh ? String(Date.now()) : '';
   }
 
-  // Keep the four index comparison signals, and add only the selected stock.
+  // This board is strictly the four supported indices. The selected index
+  // or F&O stock is loaded by the main Dashboard refresh separately.
   var signalSymbols = LT_SIGNAL_SYMBOLS.slice();
-  if(ltSym && signalSymbols.indexOf(ltSym) === -1){
-    signalSymbols.push(ltSym);
-  }
 
   // Render stable placeholders immediately. Each symbol is replaced as soon
   // as its own request settles; one slow index cannot hold the other cards.
@@ -2251,6 +2249,8 @@ function ltUpdateWatchlistSelection(){
 // ── Symbol selector ──
 function ltSetSym(btn, sym){
   document.querySelectorAll('.lt-sym-btn').forEach(function(b){ b.classList.remove('active'); });
+  var allIndexButton = document.getElementById('lt-all-index-select');
+  if(allIndexButton) allIndexButton.setAttribute('aria-pressed','false');
   if(btn) btn.classList.add('active');
   var stockSelect = document.getElementById('lt-stock-select');
   if(stockSelect && stockSelect.value !== sym) stockSelect.value = '';
