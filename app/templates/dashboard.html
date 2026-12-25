@@ -1661,7 +1661,7 @@ function ltAllDetailText(value){
     return value.length ? value.map(ltAllDetailText).join(' · ') : 'None';
   }
   if(typeof value === 'object'){
-    var parts = Object.keys(value).slice(0,8).map(function(key){
+    var parts = Object.keys(value).map(function(key){
       return key + ': ' + ltAllDetailText(value[key]);
     });
     return parts.length ? parts.join(' · ') : 'Not available';
