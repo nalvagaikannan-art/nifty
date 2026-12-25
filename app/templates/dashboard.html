@@ -433,11 +433,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-.lt-all-index-select-note {
-  margin: 0 0 9px;
-  color: var(--lt-text3);
-  font-size: 11px;
-}
 .lt-all-signal-details {
   margin-top: 11px;
   border-top: 1px solid rgba(148,163,184,.25);
@@ -480,10 +475,6 @@
   font-weight: 700;
   text-align: right;
   overflow-wrap: anywhere;
-}
-.lt-all-detail-empty {
-  color: var(--lt-text3);
-  font-size: 11px;
 }
 .lt-all-signal-card {
   position: relative;
@@ -1082,7 +1073,7 @@
     <!-- ── SYMBOL TABS ── -->
     <div class="lt-sym-row">
       <button type="button" class="lt-sym-btn" id="lt-all-index-select" aria-controls="lt-all-index-board" onclick="ltShowAllIndexView()">ALL INDEX</button>
-  <button class="lt-sym-btn active" data-sym="NIFTY" onclick="ltSetSym(this,'NIFTY')">NIFTY</button>
+      <button class="lt-sym-btn active" data-sym="NIFTY" onclick="ltSetSym(this,'NIFTY')">NIFTY</button>
       <button class="lt-sym-btn" data-sym="BANKNIFTY" onclick="ltSetSym(this,'BANKNIFTY')">BANK</button>
       <button class="lt-sym-btn" data-sym="FINNIFTY" onclick="ltSetSym(this,'FINNIFTY')">FIN</button>
       <button class="lt-sym-btn" data-sym="SENSEX" onclick="ltSetSym(this,'SENSEX')">SENSEX</button>
@@ -1702,7 +1693,6 @@ function ltAllSignalDetails(d, row){
   var authority = d.entry_risk_authority || {};
   var pcrQuality = d.pcr_quality || {};
   var vixQuality = d.vix_quality || {};
-  var chain = d.option_chain_quality || {};
   var candidates = d.candidates || {};
   var candidateText = Object.keys(candidates).map(function(key){
     return key + ': ' + ltAllDetailText(candidates[key]);
@@ -1711,7 +1701,6 @@ function ltAllSignalDetails(d, row){
     return key + ': ' + ltAllDetailText(mtf[key]);
   }).join(' · ') || 'Not available';
   var warningText = ltAllDetailText(d.warnings);
-  var reasons = regime.reasons || d.market_regime_reasons || [];
   var premiumPairs = [
     ['Option contract', row.contract],
     ['Option LTP', row.ltpText],
@@ -1736,6 +1725,7 @@ function ltAllSignalDetails(d, row){
       ['Fresh entry allowed', d.fresh_entry_allowed],
       ['Entry gate allowed', gate.allowed],
       ['Entry gate reason', gate.reason],
+      ['Entry risk reason', d.opportunity_entry_reason],
       ['Entry Risk Authority', authority.status || authority.decision || authority.approved],
       ['Risk authority version', authority.metadata_version || (d.strategy_decision && d.strategy_decision.metadata_version)],
       ['Risk', d.risk],
@@ -1752,9 +1742,11 @@ function ltAllSignalDetails(d, row){
       ['Market session', d.time_session],
       ['Market bias', d.market_bias],
       ['Market regime', regime.regime || d.volatility_regime],
+      ['Volatility label', d.volatility_label],
       ['Regime confidence', regime.confidence || d.market_regime_confidence],
-      ['Regime no-trade', regime.no_trade || d.market_regime_no_trade],
-      ['Regime reason', regime.no_trade_reason || d.market_regime_no_trade_reason]
+      ['Regime no-trade', regime.no_trade ?? d.market_regime_no_trade],
+      ['Regime reason', regime.no_trade_reason || d.market_regime_no_trade_reason],
+      ['Regime reasons', regime.reasons || d.market_regime_reasons]
     ]) +
     ltAllDetailGroup('TECHNICAL INDICATORS', [
       ['RSI', d.rsi],
@@ -1765,6 +1757,8 @@ function ltAllSignalDetails(d, row){
       ['VWAP', tech.vwap],
       ['Supertrend', tech.supertrend],
       ['ATR', tech.atr],
+      ['Expected move', d.expected_move],
+      ['Maximum pain', d.max_pain],
       ['Daily technicals', daily],
       ['Multi-timeframe', mtfText],
       ['Technical source', d.technical_data_source]
@@ -1777,7 +1771,10 @@ function ltAllSignalDetails(d, row){
       ['Bull score', d.bull_score],
       ['Bear score', d.bear_score],
       ['Candidate scores', candidateText],
-      ['Strategy reason', d.strategy_reason]
+      ['Strategy reason', d.strategy_reason],
+      ['Decision margin', d.margin],
+      ['Expiry assessment', d.expiry_info],
+      ['IV assessment', d.iv_info]
     ]) +
     ltAllDetailGroup('OPTION CHAIN & DATA QUALITY', [
       ['PCR', d.pcr],
@@ -1785,7 +1782,6 @@ function ltAllSignalDetails(d, row){
       ['India VIX', d.vix],
       ['VIX data quality', vixQuality],
       ['Option chain valid', d.option_chain_valid],
-      ['Option chain quality', chain],
       ['Data completeness', d.data_completeness_pct],
       ['Expiry', d.expiry],
       ['Lot size', d.lot_size]
