@@ -99,3 +99,9 @@ def test_all_index_detail_includes_risk_approved_contract_and_regime_explanation
         "d.margin",
     ):
         assert field in DASHBOARD, f"Missing detailed index context: {field}"
+
+
+
+def test_all_index_nested_detail_objects_are_not_silently_truncated():
+    assert "Object.keys(value).map(function(key)" in DASHBOARD
+    assert "Object.keys(value).slice(0,8)" not in DASHBOARD
