@@ -44,7 +44,7 @@ def test_all_index_cards_show_expanded_details_from_existing_read_only_payload()
 def test_all_index_detail_values_are_escaped_and_never_fabricated():
     assert "ltEsc(ltAllDetailText(value))" in DASHBOARD
     assert "return 'Not available';" in DASHBOARD
-    assert "score வெற்றி probability அல்ல" in DASHBOARD
+    assert "Opportunity score (probability அல்ல)" in DASHBOARD
     assert "broker order இல்லை" in DASHBOARD
     assert "ltAllSignalDetails((results.find(function(item){return item.symbol === r.symbol;}) || {}).data || {}, r)" in DASHBOARD
 
