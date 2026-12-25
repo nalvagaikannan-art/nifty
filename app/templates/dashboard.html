@@ -430,8 +430,60 @@
 }
 .lt-all-signals-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.lt-all-index-select-note {
+  margin: 0 0 9px;
+  color: var(--lt-text3);
+  font-size: 11px;
+}
+.lt-all-signal-details {
+  margin-top: 11px;
+  border-top: 1px solid rgba(148,163,184,.25);
+  padding-top: 8px;
+}
+.lt-all-signal-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--lt-blue);
+  padding: 4px 0;
+}
+.lt-all-detail-group {
+  margin-top: 9px;
+  padding: 8px;
+  border: 1px solid var(--lt-gray-bd);
+  border-radius: 8px;
+  background: rgba(148,163,184,.06);
+}
+.lt-all-detail-heading {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .04em;
+  color: var(--lt-text2);
+  margin-bottom: 6px;
+}
+.lt-all-detail-row {
+  display: grid;
+  grid-template-columns: minmax(95px,.8fr) minmax(0,1.2fr);
   gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(148,163,184,.16);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.lt-all-detail-row:last-child { border-bottom: 0; }
+.lt-all-detail-label { color: var(--lt-text3); }
+.lt-all-detail-value {
+  color: var(--lt-text);
+  font-weight: 700;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.lt-all-detail-empty {
+  color: var(--lt-text3);
+  font-size: 11px;
 }
 .lt-all-signal-card {
   position: relative;
@@ -501,7 +553,7 @@
 }
 @media (max-width: 900px) {
   .lt-all-signals-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 @media (max-width: 520px) {
@@ -1029,7 +1081,8 @@
 
     <!-- ── SYMBOL TABS ── -->
     <div class="lt-sym-row">
-      <button class="lt-sym-btn active" data-sym="NIFTY" onclick="ltSetSym(this,'NIFTY')">NIFTY</button>
+      <button type="button" class="lt-sym-btn" id="lt-all-index-select" aria-controls="lt-all-index-board" onclick="ltShowAllIndexView()">ALL INDEX</button>
+  <button class="lt-sym-btn active" data-sym="NIFTY" onclick="ltSetSym(this,'NIFTY')">NIFTY</button>
       <button class="lt-sym-btn" data-sym="BANKNIFTY" onclick="ltSetSym(this,'BANKNIFTY')">BANK</button>
       <button class="lt-sym-btn" data-sym="FINNIFTY" onclick="ltSetSym(this,'FINNIFTY')">FIN</button>
       <button class="lt-sym-btn" data-sym="SENSEX" onclick="ltSetSym(this,'SENSEX')">SENSEX</button>
@@ -1238,9 +1291,9 @@
     </div>
 
     <!-- ── ALL INDEX SIGNALS ── -->
-    <div class="lt-all-signals">
-      <div class="lt-all-signals-title">ALL INDEX SIGNALS</div>
-      <div class="lt-all-signals-note">Spot = index price | Option LTP = last traded premium | Entry Estimate = calculated entry estimate. Times below distinguish price observation from analysis refresh.</div>
+    <section class="lt-all-signals" id="lt-all-index-board" aria-label="All four index detailed comparison">
+      <div class="lt-all-signals-title">ALL INDEX · ஒரே இடத்தில் முழு விவரங்கள்</div>
+      <div class="lt-all-signals-note">NIFTY, BANKNIFTY, FINNIFTY, SENSEX — நான்கின் signal, risk gate, spot freshness, option premium, technical indicators, market regime, confluence, data quality மற்றும் update நேரம் ஒரே இடத்தில். ஒவ்வொரு கார்டின் விவரங்களும் தனித்தனியாக விரிக்கலாம். இது analysis மட்டும்; broker order இல்லை.</div>
       <div class="lt-all-signals-grid" id="lt-all-signals">
         <div class="lt-all-signal-card wait">
           <div class="lt-all-signal-symbol">NIFTY</div>
@@ -1603,6 +1656,145 @@ function ltAllSignalClass(action){
   return 'wait';
 }
 
+function ltShowAllIndexView(){
+  var board = document.getElementById('lt-all-index-board');
+  var button = document.getElementById('lt-all-index-select');
+  if(button) button.classList.add('active');
+  if(board) board.scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+function ltAllDetailText(value){
+  if(value === null || typeof value === 'undefined' || value === '') return 'Not available';
+  if(typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if(Array.isArray(value)){
+    return value.length ? value.map(ltAllDetailText).join(' · ') : 'None';
+  }
+  if(typeof value === 'object'){
+    var parts = Object.keys(value).slice(0,8).map(function(key){
+      return key + ': ' + ltAllDetailText(value[key]);
+    });
+    return parts.length ? parts.join(' · ') : 'Not available';
+  }
+  return String(value);
+}
+
+function ltAllDetailRow(label, value){
+  return '<div class="lt-all-detail-row"><span class="lt-all-detail-label">' +
+    ltEsc(label) + '</span><span class="lt-all-detail-value">' +
+    ltEsc(ltAllDetailText(value)) + '</span></div>';
+}
+
+function ltAllDetailGroup(title, pairs){
+  return '<section class="lt-all-detail-group"><div class="lt-all-detail-heading">' +
+    ltEsc(title) + '</div>' + pairs.map(function(pair){
+      return ltAllDetailRow(pair[0], pair[1]);
+    }).join('') + '</section>';
+}
+
+function ltAllSignalDetails(d, row){
+  d = d || {};
+  var tech = d.technicals || {};
+  var daily = d.technicals_daily || {};
+  var mtf = d.multi_timeframe || {};
+  var regime = d.market_regime || {};
+  var conf = d.confluence || {};
+  var gate = d.entry_gate || d.v3_gate || {};
+  var authority = d.entry_risk_authority || {};
+  var pcrQuality = d.pcr_quality || {};
+  var vixQuality = d.vix_quality || {};
+  var chain = d.option_chain_quality || {};
+  var candidates = d.candidates || {};
+  var candidateText = Object.keys(candidates).map(function(key){
+    return key + ': ' + ltAllDetailText(candidates[key]);
+  }).join(' · ') || 'Not available';
+  var mtfText = Object.keys(mtf).map(function(key){
+    return key + ': ' + ltAllDetailText(mtf[key]);
+  }).join(' · ') || 'Not available';
+  var warningText = ltAllDetailText(d.warnings);
+  var reasons = regime.reasons || d.market_regime_reasons || [];
+  var premiumPairs = [
+    ['Option contract', row.contract],
+    ['Option LTP', row.ltpText],
+    ['Premium entry estimate', row.entryText],
+    ['Premium stop loss', row.stopText],
+    ['Premium target 1', row.target1Text],
+    ['Premium target 2', row.target2Text],
+    ['Premium target 3', row.target3Text],
+    ['Expiry', row.expiryText]
+  ];
+  return '<details class="lt-all-signal-details" open>' +
+    '<summary>− முழு விவரங்கள் / விரிவான ஆய்வு</summary>' +
+    ltAllDetailGroup('SIGNAL & ENTRY STATUS', [
+      ['Opportunity action', row.action],
+      ['Opportunity score (probability அல்ல)', row.opportunityScore],
+      ['Signal strength', row.strength],
+      ['Lifecycle', d.signal_lifecycle],
+      ['Lifecycle reason', d.signal_lifecycle_reason],
+      ['Candidate / active side', (d.signal_candidate || 'Not available') + ' / ' + (d.signal_active_side || 'Not available')],
+      ['Confirmations', d.signal_confirmations],
+      ['Entry status', row.entryStatus],
+      ['Fresh entry allowed', d.fresh_entry_allowed],
+      ['Entry gate allowed', gate.allowed],
+      ['Entry gate reason', gate.reason],
+      ['Entry Risk Authority', authority.status || authority.decision || authority.approved],
+      ['Risk authority version', authority.metadata_version || (d.strategy_decision && d.strategy_decision.metadata_version)],
+      ['Risk', d.risk],
+      ['Warnings', warningText]
+    ]) +
+    ltAllDetailGroup('SPOT & MARKET CONTEXT', [
+      ['Spot', row.spotText],
+      ['Market open', d.market_open],
+      ['Spot source', d.spot_data_source],
+      ['Spot stale', d.spot_stale],
+      ['Spot observed (IST)', row.spotTimeText],
+      ['Market snapshot (IST)', row.analysisTimeText],
+      ['Market state', d.market_state],
+      ['Market session', d.time_session],
+      ['Market bias', d.market_bias],
+      ['Market regime', regime.regime || d.volatility_regime],
+      ['Regime confidence', regime.confidence || d.market_regime_confidence],
+      ['Regime no-trade', regime.no_trade || d.market_regime_no_trade],
+      ['Regime reason', regime.no_trade_reason || d.market_regime_no_trade_reason]
+    ]) +
+    ltAllDetailGroup('TECHNICAL INDICATORS', [
+      ['RSI', d.rsi],
+      ['MACD', d.macd],
+      ['ADX', tech.adx],
+      ['EMA 20', tech.ema20],
+      ['EMA 50', tech.ema50],
+      ['VWAP', tech.vwap],
+      ['Supertrend', tech.supertrend],
+      ['ATR', tech.atr],
+      ['Daily technicals', daily],
+      ['Multi-timeframe', mtfText],
+      ['Technical source', d.technical_data_source]
+    ]) +
+    ltAllDetailGroup('CONFLUENCE & SCORE BREAKDOWN', [
+      ['Direction', conf.direction],
+      ['Agreement count', conf.agreement_count],
+      ['Confluence score', conf.score],
+      ['Confluence factors', conf.factors || conf.reasons],
+      ['Bull score', d.bull_score],
+      ['Bear score', d.bear_score],
+      ['Candidate scores', candidateText],
+      ['Strategy reason', d.strategy_reason]
+    ]) +
+    ltAllDetailGroup('OPTION CHAIN & DATA QUALITY', [
+      ['PCR', d.pcr],
+      ['PCR data quality', pcrQuality],
+      ['India VIX', d.vix],
+      ['VIX data quality', vixQuality],
+      ['Option chain valid', d.option_chain_valid],
+      ['Option chain quality', chain],
+      ['Data completeness', d.data_completeness_pct],
+      ['Expiry', d.expiry],
+      ['Lot size', d.lot_size]
+    ]) +
+    ltAllDetailGroup('OPTION PREMIUM LEVELS', premiumPairs) +
+    '<div class="lt-all-signal-price-foot">கிடைக்காத அல்லது பதிவு செய்யப்படாத மதிப்புகள் “Not available” என்று காட்டப்படும். Technical opportunity score வெற்றி probability அல்ல; இது broker order அல்லது live-entry instruction அல்ல.</div>' +
+    '</details>';
+}
+
 function ltRenderAllSignalBoard(results){
   var root = document.getElementById('lt-all-signals');
   if(!root) return;
@@ -1807,6 +1999,7 @@ function ltRenderAllSignalBoard(results){
           (r.ledgerKey ? '<br>Event key: ' + ltEsc(r.ledgerKey) : '') +
           '</div>'
         : '<div class="lt-all-signal-price-foot">No saved Ledger event for this response</div>') +
+      ltAllSignalDetails((results.find(function(item){return item.symbol === r.symbol;}) || {}).data || {}, r) +
       '</div>';
   }).join('');
 }
