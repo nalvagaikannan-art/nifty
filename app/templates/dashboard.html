@@ -1721,6 +1721,9 @@ function ltAllSignalDetails(d, row){
       ['Lifecycle reason', d.signal_lifecycle_reason],
       ['Candidate / active side', (d.signal_candidate || 'Not available') + ' / ' + (d.signal_active_side || 'Not available')],
       ['Confirmations', d.signal_confirmations],
+      ['Reversal confirmations', d.signal_reversal_confirmations],
+      ['Reversal type', d.reversal_type],
+      ['Trade confidence score', d.trade_confidence],
       ['Entry status', row.entryStatus],
       ['Fresh entry allowed', d.fresh_entry_allowed],
       ['Entry gate allowed', gate.allowed],
@@ -1737,6 +1740,7 @@ function ltAllSignalDetails(d, row){
       ['Maximum loss', authority.snapshot && authority.snapshot.max_loss],
       ['Risk per lot', authority.snapshot && authority.snapshot.risk_per_lot],
       ['Option R:R', authority.snapshot && authority.snapshot.option_rr_ratio],
+      ['Risk-approved contract snapshot', authority.snapshot && authority.snapshot.selected_contract],
       ['Risk', d.risk],
       ['Warnings', warningText]
     ]) +
@@ -1755,7 +1759,9 @@ function ltAllSignalDetails(d, row){
       ['Regime confidence', regime.confidence || d.market_regime_confidence],
       ['Regime no-trade', regime.no_trade ?? d.market_regime_no_trade],
       ['Regime reason', regime.no_trade_reason || d.market_regime_no_trade_reason],
-      ['Regime reasons', regime.reasons || d.market_regime_reasons]
+      ['Regime reason (Tamil)', d.market_regime_no_trade_reason_ta],
+      ['Regime reasons', regime.reasons || d.market_regime_reasons],
+      ['Regime reasons (Tamil)', d.market_regime_reasons_ta]
     ]) +
     ltAllDetailGroup('TECHNICAL INDICATORS', [
       ['RSI', d.rsi],
@@ -1768,6 +1774,7 @@ function ltAllSignalDetails(d, row){
       ['ATR', tech.atr],
       ['Expected move', d.expected_move],
       ['Maximum pain', d.max_pain],
+      ['Decision margin', d.margin],
       ['Daily technicals', daily],
       ['Multi-timeframe', mtfText],
       ['Technical source', d.technical_data_source]
