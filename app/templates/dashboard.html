@@ -1609,6 +1609,14 @@ function ltRenderAllSignalBoard(results){
 
   var rows = [];
   results.forEach(function(item){
+    if(item.pending){
+      rows.push({
+        symbol:item.symbol,
+        pending:true
+      });
+      return;
+    }
+
     if(item.error){
       rows.push({
         symbol:item.symbol,
@@ -1737,6 +1745,13 @@ function ltRenderAllSignalBoard(results){
   }
 
   root.innerHTML = rows.map(function(r){
+    if(r.pending){
+      return '<div class="lt-all-signal-card unavailable">' +
+        '<div class="lt-all-signal-symbol">' + ltEsc(r.symbol) + '</div>' +
+        '<div class="lt-all-signal-action">LOADING...</div>' +
+        '<div class="lt-all-signal-error">Waiting for this index response.</div>' +
+        '</div>';
+    }
     if(r.error){
       var marketUnavailable = r.status === 502 || r.status === 503;
       var unavailableMessage = marketUnavailable
@@ -1831,54 +1846,97 @@ function ltRefreshFnoStockScan(forceRefresh){
     .finally(function(){ root.dataset.loading = '0'; });
 }
 
-function ltRefreshAllSignals(forceRefresh, refreshToken){
+function ltRefreshAllSignals(forceRefresh, refreshToken, onItem){
   var seq = ++ltAllSignalSeq;
   ltRefreshFnoStockScan(false);
   if(typeof refreshToken === 'undefined'){
     refreshToken = forceRefresh ? String(Date.now()) : '';
   }
 
-  // Keep the four index comparison signals, and add only the currently
-  // selected F&O stock. Never fan out requests across the full stock universe.
+  // Keep the four index comparison signals, and add only the selected stock.
   var signalSymbols = LT_SIGNAL_SYMBOLS.slice();
   if(ltSym && signalSymbols.indexOf(ltSym) === -1){
     signalSymbols.push(ltSym);
   }
 
+  // Render stable placeholders immediately. Each symbol is replaced as soon
+  // as its own request settles; one slow index cannot hold the other cards.
+  var resultsBySymbol = {};
+  signalSymbols.forEach(function(sym){
+    resultsBySymbol[sym] = {symbol:sym, pending:true};
+  });
+
+  function renderCurrentBoard(){
+    if(seq !== ltAllSignalSeq) return;
+    ltRenderAllSignalBoard(signalSymbols.map(function(sym){
+      return resultsBySymbol[sym];
+    }));
+  }
+
+  renderCurrentBoard();
+
   var requests = signalSymbols.map(function(sym){
     var url = '/api/strategy/recommend/' + sym;
-
     if(refreshToken){
       url += '?cache_bust=' + encodeURIComponent(refreshToken);
     }
 
-    return fetch(url, {cache:'no-store'})
-      .then(function(r){
-        if(!r.ok){
-          var err = new Error('HTTP '+r.status);
-          err.status = r.status;
-          return r.json().catch(function(){return {};}).then(function(payload){
-            err.detail = payload && (payload.detail || payload.error);
-            throw err;
-          });
-        }
-        return r.json();
-      })
-      .then(function(data){
-        return {symbol:sym, data:data};
-      })
+    var controller = new AbortController();
+    var timer = null;
+
+    var request = fetch(url, {
+      cache:'no-store',
+      signal:controller.signal
+    }).then(function(r){
+      if(!r.ok){
+        var err = new Error('HTTP '+r.status);
+        err.status = r.status;
+        return r.json().catch(function(){return {};}).then(function(payload){
+          err.detail = payload && (payload.detail || payload.error);
+          throw err;
+        });
+      }
+      return r.json();
+    }).then(function(data){
+      return {symbol:sym, data:data};
+    });
+
+    var timeout = new Promise(function(resolve, reject){
+      timer = setTimeout(function(){
+        controller.abort();
+        var err = new Error('Request timed out after 25 seconds');
+        err.name = 'TimeoutError';
+        reject(err);
+      }, 25000);
+    });
+
+    return Promise.race([request, timeout])
       .catch(function(err){
-        return {symbol:sym, error:String(err.message || err), status:err.status || null, detail:err.detail || ''};
+        var message = String(err.message || err);
+        return {
+          symbol:sym,
+          error:message,
+          message:message,
+          status:err.status || null,
+          detail:err.detail || ''
+        };
+      })
+      .then(function(item){
+        if(timer !== null) clearTimeout(timer);
+
+        if(seq === ltAllSignalSeq){
+          resultsBySymbol[sym] = item;
+          renderCurrentBoard();
+          if(typeof onItem === 'function') onItem(item);
+        }
+        return item;
       });
   });
 
   return Promise.all(requests).then(function(results){
-    if(seq !== ltAllSignalSeq) return results;
-    ltRenderAllSignalBoard(results);
     return results;
   });
 }
-
 
 // BUG FIX: a transient failure (e.g. the request happening to land during
 // the extra latency /api/strategy/recommend can have — see the AI-call
@@ -2269,18 +2327,57 @@ function ltRefresh(forceRefresh){
   btn.classList.add('spinning');
 
   ltUpdateStatus();
-  var allSignalsPromise = ltRefreshAllSignals(forceRefresh, refreshToken);
-
-  var done ={
+  var done = {
     strategy: false,
-    ai: false
+    ai: false,
+    board: false
   };
+  var selectedStrategyHandled = false;
+
+  function handleSelectedStrategy(item){
+    if(selectedStrategyHandled || refreshSeq !== ltRefreshSeq) return;
+    if(!item || String(item.symbol || '').toUpperCase() !==
+       String(refreshSym || '').toUpperCase()) return;
+
+    selectedStrategyHandled = true;
+
+    if(item.data){
+      ltPosUpdateStrategyQuote(item.data);
+      if(refreshSym === ltSym){
+        var d = item.data;
+        ltLastData = d;
+        ltRenderSignal(d);
+        ltRenderMetrics(d);
+        ltRenderSR(d);
+        ltRenderCompare(d);
+        ltRenderAdvanced(d);
+        ltRenderTimeframes(d);
+        ltRenderWarnings(d);
+        ltRenderDataHealth(d);
+        ltPosRender(d);
+        document.getElementById('lt-updated').textContent =
+          'Updated: ' + ltNow();
+      }
+    } else {
+      ltShowWarn('red', '? Strategy data fetch failed: ' +
+        (item.error || 'Selected strategy data unavailable'));
+    }
+
+    done.strategy = true;
+    finishRefresh();
+  }
+
+  var allSignalsPromise = ltRefreshAllSignals(
+    forceRefresh,
+    refreshToken,
+    handleSelectedStrategy
+  );
 
   function finishRefresh(){
     // Do not let an older refresh unlock or overwrite a newer refresh.
     if(refreshSeq !== ltRefreshSeq) return;
 
-    if(done.strategy && done.ai){
+    if(done.strategy && done.ai && done.board){
       ltLoading = false;
       btn.textContent = '↻ Refresh';
       btn.classList.remove('spinning');
@@ -2294,51 +2391,37 @@ function ltRefresh(forceRefresh){
     }
   }
 
-  // Strategy data is already fetched by ltRefreshAllSignals().
-  // Reuse the selected symbol result instead of making a 5th request.
-  allSignalsPromise
-    .then(function(results){
-      if(refreshSeq !== ltRefreshSeq || refreshSym !== ltSym) return;
+  // The selected symbol is handled as soon as its own request settles.
+  // Other index cards continue updating independently in the background.
+  allSignalsPromise.then(function(results){
+    if(refreshSeq !== ltRefreshSeq) return;
 
-      var selected = null;
-      results.forEach(function(item){
-        if(item && item.data) ltPosUpdateStrategyQuote(item.data);
-        if(item && String(item.symbol || '').toUpperCase() ===
-           String(ltSym || '').toUpperCase()){
-          selected = item;
-        }
-      });
+    done.board = true;
+    finishRefresh();
 
-      if(!selected || selected.error || !selected.data){
-        throw new Error(
-          selected && selected.error
-            ? selected.error
-            : 'Selected strategy data unavailable'
-        );
-      }
-
-      var d = selected.data;
-      ltLastData = d;
-      ltRenderSignal(d);
-      ltRenderMetrics(d);
-      ltRenderSR(d);
-      ltRenderCompare(d);
-      ltRenderAdvanced(d);
-      ltRenderTimeframes(d);
-      ltRenderWarnings(d);
-      ltRenderDataHealth(d);
-      ltPosRender(d);
-      document.getElementById('lt-updated').textContent =
-        'Updated: ' + ltNow();
-    })
-    .catch(function(e){
-      if(refreshSeq !== ltRefreshSeq) return;
-      ltShowWarn('red', '? Strategy data fetch failed: ' + e.message);
-    })
-    .finally(function(){
-      done.strategy = true;
-      finishRefresh();
+    results.forEach(function(item){
+      if(item && item.data) ltPosUpdateStrategyQuote(item.data);
     });
+
+    if(!selectedStrategyHandled){
+      var selected = results.find(function(item){
+        return item && String(item.symbol || '').toUpperCase() ===
+          String(refreshSym || '').toUpperCase();
+      });
+      handleSelectedStrategy(selected || {
+        symbol:refreshSym,
+        error:'Selected strategy data unavailable'
+      });
+    }
+  }).catch(function(e){
+    if(refreshSeq !== ltRefreshSeq) return;
+    done.board = true;
+    finishRefresh();
+    handleSelectedStrategy({
+      symbol:refreshSym,
+      error:String(e.message || e)
+    });
+  });
 
   // Fetch AI analysis — this is also the ONLY response that carries
   // technicals / multi_timeframe / oi_summary.atm_iv / futures_premium_value.
