@@ -67,3 +67,21 @@ def test_all_index_board_remains_exactly_four_indices_even_when_a_stock_is_selec
     assert "var LT_SIGNAL_SYMBOLS = ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'];" in DASHBOARD
     assert "button.setAttribute('aria-pressed','true')" in DASHBOARD
     assert "allIndexButton.setAttribute('aria-pressed','false')" in DASHBOARD
+
+
+
+def test_all_index_detail_exposes_authority_decision_and_position_risk_snapshot():
+    for field in (
+        "authority.status",
+        "authority.schema_version",
+        "authority.allowed",
+        "authority.assessed_at",
+        "authority.reasons",
+        "authority.snapshot.risk_budget",
+        "authority.snapshot.lots",
+        "authority.snapshot.quantity",
+        "authority.snapshot.max_loss",
+        "authority.snapshot.risk_per_lot",
+        "authority.snapshot.option_rr_ratio",
+    ):
+        assert field in DASHBOARD, f"Missing Entry Risk Authority detail: {field}"
