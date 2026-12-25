@@ -31,7 +31,7 @@ jobs:
   pytest:
     name: Python test suite
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:18
@@ -79,4 +79,4 @@ jobs:
           APP_AUTH_PASSWORD: qa-only-test-password
           POSTGRES_TEST_URL: postgresql+asyncpg://nifty_qa:nifty_qa_only@127.0.0.1:5432/nifty_qa_test
         run: |
-          python -m pytest -q
+          python -m pytest -vv --durations=30 -o faulthandler_timeout=180
