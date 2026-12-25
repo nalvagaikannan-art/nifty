@@ -64,6 +64,14 @@ def _run_browser_case():
       };
 
       window.fetch = function(url){
+        // ltRefreshAllSignals also starts the independent F&O stock scan.
+        // Keep that unrelated request deterministic and out of index counts.
+        if(url.indexOf('/api/market/fno-stock-scan') === 0){
+          return Promise.resolve({
+            ok:true,
+            json:function(){return Promise.resolve({rows:[],quoted_count:0,universe_count:0,missing_count:0});}
+          });
+        }
         var symbol = url.split('/').pop().split('?')[0];
         window.__fetchCalls.push(symbol);
         return new Promise(function(resolve){
