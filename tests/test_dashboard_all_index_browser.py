@@ -1,6 +1,8 @@
 from pathlib import Path
-
-from playwright.sync_api import sync_playwright
+import os
+import signal
+import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +18,8 @@ def _all_index_function():
     return source[start:end]
 
 
-def test_dashboard_index_cards_update_independently_and_timeout_isolated():
+def _run_browser_case():
+    from playwright.sync_api import sync_playwright
     function = _all_index_function()
 
     harness = """
@@ -174,3 +177,27 @@ def test_dashboard_index_cards_update_independently_and_timeout_isolated():
 
         finally:
             browser.close()
+
+
+
+def test_dashboard_index_cards_update_independently_and_timeout_isolated():
+    # Isolate Playwright's driver/greenlet lifecycle from async tests and other
+    # Sync API contexts in the main pytest process.
+    command = [sys.executable, str(Path(__file__).resolve()), "--run-browser-case"]
+    process = subprocess.Popen(
+        command, cwd=str(ROOT), stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, start_new_session=True,
+    )
+    try:
+        output, _ = process.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        raise AssertionError(
+            "Isolated Dashboard Playwright test exceeded 90 seconds.\\n" + output
+        )
+    assert process.returncode == 0, output
+
+
+if __name__ == "__main__" and "--run-browser-case" in sys.argv:
+    _run_browser_case()
