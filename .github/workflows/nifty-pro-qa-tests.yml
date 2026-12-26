@@ -12,6 +12,7 @@ on:
       - qa/cas2-expiry-aware-market-session-20261205
       - qa/integrated-all-outcome-workers-20261223
       - qa/integrated-release-candidate-20261223
+      - v2-institutional-upgrade
   pull_request:
     branches:
       - main
