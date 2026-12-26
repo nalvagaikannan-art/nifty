@@ -118,6 +118,9 @@ async def get_mcx_quote(
     key = commodity.strip().upper()
     if not key.isalnum() or not 2 <= len(key) <= 24:
         raise HTTPException(status_code=400, detail="Invalid MCX commodity name")
+    if not tradingsymbol:
+        return {"available": False, "exchange": "MCX", "commodity": key,
+                "reason": "Select an exact verified MCX FUTCOM contract first"}
     try:
         quote = await angel.get_mcx_futures_ltp(key, tradingsymbol=tradingsymbol)
         if not quote:
@@ -161,6 +164,10 @@ async def get_mcx_candles(
     iv = interval.upper()
     if iv not in VALID_INTERVALS:
         raise HTTPException(status_code=400, detail=f"Unsupported interval: {interval}")
+    if not tradingsymbol:
+        return {"available": False, "exchange": "MCX", "commodity": key,
+                "interval": iv, "candles": [],
+                "reason": "Select an exact verified MCX FUTCOM contract first"}
     try:
         candles = await angel.get_mcx_futures_candle_data(key, iv, tradingsymbol=tradingsymbol)
         return {"available": bool(candles), "exchange": "MCX", "commodity": key, "interval": iv, "candles": candles[-bars:]}
@@ -184,7 +191,7 @@ async def get_mcx_analysis(
         wanted = str(tradingsymbol or "").strip().upper()
         contract = (
             next((row for row in contract_rows if row.get("tradingsymbol") == wanted), None)
-            if wanted else (contract_rows[0] if contract_rows else None)
+            if wanted else None
         )
         if not contract:
             return {"action": "WAIT", "eligible": False, "exchange": "MCX",
