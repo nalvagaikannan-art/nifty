@@ -80,3 +80,10 @@ def test_mcx_analysis_requires_explicit_contract_selection():
     assert result["eligible"] is False
     assert "not in the active verified contract master" in result["reason"]
     fake.get_mcx_futures_candle_data.assert_not_awaited()
+
+
+def test_mcx_contract_refresh_preserves_only_previous_verified_user_selection():
+    template = Path("app/templates/analysis.html").read_text(encoding="utf-8")
+    assert "const previousContract=selectedContract" in template
+    assert "contracts.some(c=>String(c.tradingsymbol||'')===previousContract)" in template
+    assert "selectedContract=contracts.some" in template
