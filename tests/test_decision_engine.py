@@ -6,6 +6,7 @@ sideways market ... conflicting timeframe"). No network needed — this
 exercises the pure scoring/aggregation logic in isolation.
 """
 import pytest
+from datetime import datetime, timedelta, timezone
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +26,12 @@ from app.services.decision_engine import (
 def _base(spot: float) -> dict:
     return {
         "spot": {"price": spot, "market_open": True},
+        "pcr_quality": {
+            "available": True,
+            "source": "test",
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "observed_at": None,
+        },
         "technicals": {
             "vwap": spot, "ema20": spot, "ema50": spot,
             "adx": 10, "di_plus": 15, "di_minus": 15,
@@ -652,3 +659,38 @@ def test_persistent_lifecycle_missing_market_open_fails_closed():
         assert out["preferred_side"] == "NONE", status
         assert out["signal_lifecycle"] == "WAIT", status
         assert out["signal_active_side"] == "NONE", status
+
+
+def test_live_option_chain_older_than_limit_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=61)
+    ).isoformat()
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_live_option_chain_missing_timestamp_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"].pop("fetched_at", None)
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_live_option_chain_invalid_timestamp_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = "not-a-timestamp"
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_fresh_live_option_chain_does_not_trigger_stale_gate():
+    data = bullish_market_data()
+    result = run_decision_engine(data)
+    assert not any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
