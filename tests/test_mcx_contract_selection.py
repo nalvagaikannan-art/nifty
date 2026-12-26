@@ -85,6 +85,14 @@ def test_mcx_analysis_requires_explicit_contract_selection():
 
 def test_mcx_contract_refresh_preserves_only_previous_verified_user_selection():
     template = Path("app/templates/analysis.html").read_text(encoding="utf-8")
-    assert "const previousContract=selectedContract" in template
+    load_start = template.index("async function loadContracts()")
+    previous_selection = template.index("const previousContract=selectedContract", load_start)
+    reset_selection = template.index("selectedContract='';", load_start)
+    contracts_loaded = template.index("contracts=d.contracts||[];", load_start)
+    selection_restore = template.index(
+        "selectedContract=contracts.some(c=>String(c.tradingsymbol||'')===previousContract)?previousContract:'';",
+        load_start,
+    )
+
+    assert previous_selection < reset_selection < contracts_loaded < selection_restore
     assert "contracts.some(c=>String(c.tradingsymbol||'')===previousContract)" in template
-    assert "selectedContract=contracts.some" in template
