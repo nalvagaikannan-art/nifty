@@ -368,6 +368,11 @@ def test_analysis_shared_risk_uses_canonical_levels_and_liquidity(monkeypatch):
     assert result["recommended_option"]["entry_price"] == 100.0
     assert calls["service"]["selected_contract"]["symbol"] == "NIFTY"
     assert calls["service"]["selected_contract"]["oi"] == 1200
+    assert calls["service"]["selected_contract"]["t1"] == 120.0
+    assert calls["service"]["selected_contract"]["t2"] == 140.0
+    assert calls["service"]["selected_contract"]["t3"] == 150.0
+    assert calls["service"]["selected_contract"]["rr"] == 2.0
+    assert result["recommended_option"]["rr"] == 2.0
     assert calls["service"]["selected_contract"]["volume"] == 2400
     assert calls["service"]["trade_levels"]["option_sl"] == 80.0
     assert calls["levels"]["direction"] == "bullish"
