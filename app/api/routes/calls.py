@@ -56,6 +56,86 @@ def _valid_candidate_contract(contract, action, symbol):
     return stop < entry < t1 < t2 < t3
 
 
+
+
+def _valid_entry_risk_authority(evidence, action, symbol, lifecycle, expiry, strike, option_type):
+    """Require the frozen V2 authority to approve this exact opportunity contract."""
+    import math
+
+    from app.services.entry_risk_authority import is_entry_risk_approved
+
+    decision = evidence.get("strategy_decision")
+    if not isinstance(decision, dict):
+        return False
+    version = decision.get("metadata_version")
+    if type(version) is not int or version != 2:
+        return False
+
+    normalized_action = str(action or "").strip().upper()
+    if (
+        normalized_action not in ("BUY CE", "BUY PE")
+        or decision.get("fresh_entry_allowed") is not True
+        or str(decision.get("signal_action") or "").strip().upper() != normalized_action
+        or str(decision.get("lifecycle") or "").strip().upper()
+            != str(lifecycle or "").strip().upper()
+        or str(evidence.get("risk_assessed_action") or "").strip().upper()
+            != normalized_action
+        or evidence.get("fresh_entry_allowed") is not True
+    ):
+        return False
+
+    authority = decision.get("entry_risk_authority")
+    if (
+        not is_entry_risk_approved(authority)
+        or str(authority.get("action") or "").strip().upper() != normalized_action
+    ):
+        return False
+
+    candidate = evidence.get("candidate_contract")
+    snapshot = authority.get("snapshot")
+    selected = snapshot.get("selected_contract") if isinstance(snapshot, dict) else None
+    if not isinstance(candidate, dict) or not isinstance(selected, dict):
+        return False
+
+    def same_text(left, right):
+        return (
+            isinstance(left, str)
+            and isinstance(right, str)
+            and left.strip().upper() == right.strip().upper()
+            and bool(left.strip())
+        )
+
+    def same_number(left, right, tolerance=0.0):
+        if (
+            isinstance(left, bool) or isinstance(right, bool)
+            or not isinstance(left, (int, float))
+            or not isinstance(right, (int, float))
+        ):
+            return False
+        return (
+            math.isfinite(float(left))
+            and math.isfinite(float(right))
+            and math.isclose(float(left), float(right), rel_tol=0.0, abs_tol=tolerance)
+        )
+
+    if not (
+        same_text(candidate.get("symbol"), selected.get("symbol"))
+        and same_text(candidate.get("symbol"), symbol)
+        and same_text(candidate.get("type"), selected.get("type"))
+        and same_text(candidate.get("expiry"), selected.get("expiry"))
+        and same_text(candidate.get("expiry"), expiry)
+        and same_text(candidate.get("type"), option_type)
+        and same_number(candidate.get("strike"), selected.get("strike"))
+        and same_number(candidate.get("strike"), strike)
+        and same_number(candidate.get("entry_price"), selected.get("entry_price"), 0.05)
+        and same_number(candidate.get("sl"), selected.get("sl"), 0.05)
+        and same_number(candidate.get("lot_size"), snapshot.get("lot_size"))
+    ):
+        return False
+
+    return True
+
+
 def _valid_price_levels(levels, action):
     if not isinstance(levels, dict) or not levels:
         return False
@@ -149,6 +229,15 @@ async def calls_snapshot(
             fresh_entry_allowed = (
                 evidence.get("fresh_entry_allowed") is True
                 and evidence.get("candidate_contract_available") is True
+                and _valid_entry_risk_authority(
+                    evidence,
+                    row.opportunity_action,
+                    row.symbol,
+                    row.lifecycle,
+                    row.expiry,
+                    row.strike,
+                    row.option_type,
+                )
                 and _valid_candidate_contract(
                     evidence.get("candidate_contract"),
                     row.opportunity_action,

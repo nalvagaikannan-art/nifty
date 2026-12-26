@@ -1760,6 +1760,26 @@ async def strike_recommendation(
                     if _candidate_action == _risk_assessed_action
                     else False
                 ),
+                # Opportunity rows need their own frozen, versioned authority
+                # contract; the DailySignalLedger snapshot is a separate ledger.
+                "strategy_decision": {
+                    "metadata_version": 2,
+                    "signal_action": (
+                        _candidate_action
+                        if (
+                            _candidate_action == _risk_assessed_action
+                            and fresh_entry_allowed
+                        )
+                        else "WAIT"
+                    ),
+                    "fresh_entry_allowed": (
+                        bool(fresh_entry_allowed)
+                        if _candidate_action == _risk_assessed_action
+                        else False
+                    ),
+                    "lifecycle": lifecycle_state,
+                    "entry_risk_authority": _entry_risk_authority,
+                },
                 "confluence": confluence,
                 "regime": regime,
                 "v3_gate": v3_gate,
