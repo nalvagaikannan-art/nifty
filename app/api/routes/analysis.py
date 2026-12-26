@@ -906,6 +906,10 @@ async def rule_decision(symbol: str, analyzer: MarketAnalyzer = Depends(get_anal
         dec  = data.get("decision", {})
         return {
             "symbol":               symbol,
+            "spot":                 data.get("spot", {}),
+            "technicals_daily":     data.get("technicals_daily", {}),
+            "technical_data_source": data.get("technical_data_source", "unknown"),
+            "timestamp":            data.get("timestamp"),
             "market_bias":          dec.get("market_bias", "Sideways"),
             "bullish_probability":  dec.get("bullish_probability", 50),
             "bearish_probability":  dec.get("bearish_probability", 50),
