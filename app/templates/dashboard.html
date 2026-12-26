@@ -2049,7 +2049,7 @@ function ltRefreshFnoStockScan(forceRefresh){
           ltSelectFnoStock(card.getAttribute('data-fno-symbol'));
         });
       });
-      if(status) status.textContent = 'Quoted +Number(data.quoted_count||0)+' / '+Number(data.universe_count||0)+' F&O stocks · Missing '+Number(data.missing_count||0)+' · Observed '+ltEsc(data.observed_at||'time unavailable')+(data.cache_hit ? ' · cached snapshot' : '');
+      if(status) status.textContent = 'Quoted '+Number(data.quoted_count||0)+' / '+Number(data.universe_count||0)+' F&O stocks · Missing '+Number(data.missing_count||0)+' · Observed '+ltEsc(data.observed_at||'time unavailable')+(data.cache_hit ? ' · cached snapshot' : '');
     })
     .catch(function(err){
       root.innerHTML = '<div class="lt-all-signals-note">Stock scan unavailable: '+ltEsc(err.message||err)+'</div>';
