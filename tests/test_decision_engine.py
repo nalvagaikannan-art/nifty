@@ -694,3 +694,28 @@ def test_fresh_live_option_chain_does_not_trigger_stale_gate():
     data = bullish_market_data()
     result = run_decision_engine(data)
     assert not any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_stale_option_chain_cannot_restore_previous_active_call(monkeypatch):
+    import app.services.decision_engine as engine
+
+    monkeypatch.setattr(engine, "_signal_state", {
+        "NIFTY": {
+            "active_side": "CALL",
+            "side": "CALL",
+            "margin": 30,
+            "lifecycle": "HOLD_CALL",
+            "last_confirmation_ts": 1000,
+        }
+    })
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=61)
+    ).isoformat()
+
+    result = engine.run_decision_engine(data)
+
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert result["recommended_strike"] == "NONE"
+    assert engine._signal_state["NIFTY"]["side"] == "NONE"
