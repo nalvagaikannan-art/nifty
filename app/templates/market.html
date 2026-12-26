@@ -33,7 +33,14 @@
         <div class="stat-box"><div class="stat-label">MACD</div><div class="stat-value" id="tech-macd">--</div></div>
         <div class="stat-box"><div class="stat-label">Support</div><div class="stat-value td-green" id="tech-support">--</div></div>
         <div class="stat-box"><div class="stat-label">Resistance</div><div class="stat-value td-red" id="tech-resist">--</div></div>
+        <div class="stat-box"><div class="stat-label">EMA 20</div><div class="stat-value" id="tech-ema20">--</div></div>
+        <div class="stat-box"><div class="stat-label">EMA 50</div><div class="stat-value" id="tech-ema50">--</div></div>
+        <div class="stat-box"><div class="stat-label">ADX</div><div class="stat-value" id="tech-adx">--</div></div>
+        <div class="stat-box"><div class="stat-label">ATR</div><div class="stat-value" id="tech-atr">--</div></div>
+        <div class="stat-box"><div class="stat-label">VWAP</div><div class="stat-value" id="tech-vwap">--</div></div>
+        <div class="stat-box"><div class="stat-label">Supertrend</div><div class="stat-value" id="tech-supertrend">--</div></div>
     </div>
+    <div id="market-analysis-status" class="td-neutral" style="margin-top:.75rem;font-size:.82rem;">Waiting for analysis data…</div>
 </div>
 
 <!-- NSE Stock F&O Option Chain: rendered only for a selected verified stock -->
@@ -96,7 +103,8 @@ var marketSpotRequest = null;
 
 function resetMarketSpotDisplay() {
     $('#spot-price, #spot-high, #spot-low, #spot-open, #spot-prev').text('--');
-    $('#spot-change, #tech-rsi, #tech-macd, #tech-support, #tech-resist').text('--');
+    $('#spot-change, #tech-rsi, #tech-macd, #tech-support, #tech-resist, #tech-ema20, #tech-ema50, #tech-adx, #tech-atr, #tech-vwap, #tech-supertrend').text('--');
+    $('#market-analysis-status').text('Loading historical/live analysis…');
 }
 
 function marketNumber(value, maximumFractionDigits) {
@@ -116,6 +124,12 @@ function marketPercent(value) {
     return '<span class="' + cls + '">' + arrow + ' ' + number.toFixed(2) + '%</span>';
 }
 
+function marketFirstLevel(value) {
+    if (Array.isArray(value)) return value.length ? value[0] : null;
+    if (value && typeof value === 'object') return value.value || value.price || null;
+    return value;
+}
+
 function loadMarket(sym) {
     var requestId = ++marketRequestId;
     var requestedSymbol = String(sym || '').toUpperCase();
@@ -123,29 +137,55 @@ function loadMarket(sym) {
         marketSpotRequest.abort();
     }
     resetMarketSpotDisplay();
-    $('#market-raw').html('<span class="spinner"></span> Loading...');
-    marketSpotRequest = $.get('/api/market/spot/' + encodeURIComponent(requestedSymbol))
+    $('#market-raw').text('Loading analysis…');
+    // Use the rule-analysis endpoint: unlike /market/spot, it carries the
+    // real technical indicator payload and the closed-market historical flag.
+    marketSpotRequest = $.get('/api/analysis/decision/' + encodeURIComponent(requestedSymbol))
         .done(function(d) {
             if (requestId !== marketRequestId || curSym !== requestedSymbol) return;
-            $('#spot-price').text(marketNumber(d.price, 2));
-            var chg = d.change !== null && d.change !== undefined ? d.change : d.change_pct;
+            var spot = d.spot || {};
+            var tech = d.technicals || {};
+            var sr = d.support_resistance || {};
+            var macd = tech.macd || d.macd || {};
+            var quality = d.data_quality || {};
+            var techAvailable = String(d.technical_data_source || quality.technicals_source || '') !== 'placeholder';
+            $('#spot-price').text(marketNumber(spot.price, 2));
+            var chg = spot.change_percent !== null && spot.change_percent !== undefined
+                ? spot.change_percent : spot.change;
             $('#spot-change').html(marketPercent(chg));
-            $('#spot-high').text(marketNumber(d.high, 2));
-            $('#spot-low').text(marketNumber(d.low, 2));
-            $('#spot-open').text(marketNumber(d.open, 2));
-            $('#spot-prev').text(marketNumber(d.prev_close, 2));
-            if (d.indicators) {
-                $('#tech-rsi').text(marketNumber(d.indicators.rsi, 1));
-                $('#tech-macd').text(marketNumber(d.indicators.macd, 2));
-                $('#tech-support').text(marketNumber(d.indicators.support, 2));
-                $('#tech-resist').text(marketNumber(d.indicators.resistance, 2));
-            }
-            $('#market-raw').html('<pre style="font-size:0.78rem;color:var(--text2);overflow-x:auto;">' + JSON.stringify(d, null, 2) + '</pre>');
+            $('#spot-high').text(marketNumber(spot.high, 2));
+            $('#spot-low').text(marketNumber(spot.low, 2));
+            $('#spot-open').text(marketNumber(spot.open, 2));
+            $('#spot-prev').text(marketNumber(spot.prev_close, 2));
+            $('#tech-rsi').text(techAvailable ? marketNumber(tech.rsi !== undefined ? tech.rsi : d.rsi, 1) : '--');
+            $('#tech-macd').text(techAvailable ? marketNumber(macd.macd !== undefined ? macd.macd : macd, 2) : '--');
+            $('#tech-support').text(techAvailable ? marketNumber(marketFirstLevel(sr.support), 2) : '--');
+            $('#tech-resist').text(techAvailable ? marketNumber(marketFirstLevel(sr.resistance), 2) : '--');
+            $('#tech-ema20').text(techAvailable ? marketNumber(tech.ema20, 2) : '--');
+            $('#tech-ema50').text(techAvailable ? marketNumber(tech.ema50, 2) : '--');
+            $('#tech-adx').text(techAvailable ? marketNumber(tech.adx, 1) : '--');
+            $('#tech-atr').text(techAvailable ? marketNumber(tech.atr, 2) : '--');
+            $('#tech-vwap').text(techAvailable ? marketNumber(tech.vwap, 2) : '--');
+            $('#tech-supertrend').text(techAvailable ? String(tech.supertrend || '--') : '--');
+            var historical = spot.historical_replay === true || spot.stale === true || d.market_open !== true;
+            var source = spot.data_source || 'source unavailable';
+            var observed = spot.timestamp || spot.quote_observed_at || 'observation time unavailable';
+            $('#market-analysis-status').text(
+                (historical ? 'HISTORICAL / STALE — no fresh entry; WAIT. ' : 'LIVE ANALYSIS — ') +
+                'Spot source: ' + source + ' · Observed: ' + observed +
+                ' · Technical source: ' + (d.technical_data_source || quality.technicals_source || 'unknown')
+            );
+            $('#market-raw').text(JSON.stringify({symbol: requestedSymbol, spot: spot, technicals: tech,
+                technicals_daily: d.technicals_daily || {}, support_resistance: sr,
+                multi_timeframe: d.multi_timeframe || {}, data_quality: quality,
+                option_chain_valid: d.option_chain_valid, market_open: d.market_open,
+                signal_lifecycle: d.signal_lifecycle, preferred_side: d.preferred_side}, null, 2));
         })
         .fail(function(xhr, status) {
             if (requestId !== marketRequestId || curSym !== requestedSymbol || status === 'abort') return;
-            var detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Failed to load';
-            $('#market-raw').html('<div class="error-msg">⚠ ' + detail + '</div>');
+            var detail = (xhr.responseJSON && xhr.responseJSON.detail) || 'Analysis unavailable';
+            $('#market-analysis-status').text('DATA UNAVAILABLE — ' + detail);
+            $('#market-raw').text('Analysis unavailable: ' + detail);
         })
         .always(function() {
             if (requestId === marketRequestId) marketSpotRequest = null;
