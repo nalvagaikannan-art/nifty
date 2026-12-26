@@ -129,6 +129,10 @@ def _valid_entry_risk_authority(evidence, action, symbol, lifecycle, expiry, str
         and same_number(candidate.get("strike"), strike)
         and same_number(candidate.get("entry_price"), selected.get("entry_price"), 0.05)
         and same_number(candidate.get("sl"), selected.get("sl"), 0.05)
+        and same_number(candidate.get("t1"), selected.get("t1"), 0.05)
+        and same_number(candidate.get("t2"), selected.get("t2"), 0.05)
+        and same_number(candidate.get("t3"), selected.get("t3"), 0.05)
+        and same_number(candidate.get("rr"), selected.get("rr"), 0.01)
         and same_number(candidate.get("lot_size"), snapshot.get("lot_size"))
     ):
         return False
