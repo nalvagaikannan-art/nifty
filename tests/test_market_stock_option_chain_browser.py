@@ -19,7 +19,7 @@ HTML = """
 <select id="market-stock-select"><option value="">Stocks</option></select>
 <div id="spot-price"></div><div id="spot-change"></div><div id="spot-high"></div>
 <div id="spot-low"></div><div id="spot-open"></div><div id="spot-prev"></div>
-<div id="tech-rsi"></div><div id="tech-macd"></div><div id="tech-support"></div><div id="tech-resist"></div>
+<div id="tech-rsi"></div><div id="tech-macd"></div><div id="tech-support"></div><div id="tech-resist"></div><div id="tech-ema20"></div><div id="tech-ema50"></div><div id="tech-adx"></div><div id="tech-atr"></div><div id="tech-vwap"></div><div id="tech-supertrend"></div><div id="market-analysis-status"></div>
 <div id="market-raw"></div><div id="sector-perf"></div><div id="global-mkt"></div><div id="fii-dii"></div>
 <div id="stock-option-chain-panel"><span id="stock-chain-symbol"></span>
 <select id="stock-chain-expiry"></select><div id="stock-chain-status"></div>
@@ -91,9 +91,11 @@ def _mock_api(route, chain):
         payload = {"stocks_available": True, "stocks": ["RELIANCE", "SBIN"]}
     elif "/api/market/option-chain/" in url:
         payload = chain
-    elif "/api/market/spot/" in url:
-        payload = {"price": 1500, "change": 0.5, "high": 1510, "low": 1490,
-                   "open": 1495, "prev_close": 1492, "indicators": {}}
+    elif "/api/analysis/decision/" in url:
+        payload = {"symbol": "RELIANCE", "spot": {"price": 1500, "change": 0.5, "change_percent": 0.5,
+                   "high": 1510, "low": 1490, "open": 1495, "prev_close": 1492, "market_open": True},
+                   "technicals": {}, "support_resistance": {}, "technical_data_source": "placeholder",
+                   "data_quality": {"technicals_source": "placeholder"}, "market_open": True}
     elif "/api/market-intel/sector-performance" in url:
         payload = {"sectors": [], "top_sector": {"name": "-", "change_percent": 0},
                    "weak_sector": {"name": "-", "change_percent": 0}, "rotation": "-"}
@@ -138,7 +140,7 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
             window.__spotRequests = [];
             const originalGet = $.get;
             $.get = function(url, ...args) {
-                if (String(url).includes('/api/market/spot/')) {
+                if (String(url).includes('/api/analysis/decision/')) {
                     const deferred = $.Deferred();
                     const xhr = deferred.promise();
                     xhr.readyState = 1;
@@ -158,16 +160,22 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
         page.wait_for_function("() => window.__spotRequests.length >= 2")
         page.evaluate("""() => {
             window.__spotRequests[1].deferred.resolve({
-                price: 22222, change: 1.25, high: 22300, low: 22000,
-                open: 22100, prev_close: 21950,
-                indicators: {rsi: 62.4, macd: 125.5, support: 21800, resistance: 22600}
+                spot: {price: 22222, change: 1.25, change_percent: 1.25, high: 22300, low: 22000,
+                    open: 22100, prev_close: 21950, market_open: true},
+                technicals: {rsi: 62.4, macd: {macd: 125.5}, ema20: 22100, ema50: 22000,
+                    adx: 22, atr: 100, vwap: 22200, supertrend: 'bullish'},
+                support_resistance: {support: [21800], resistance: [22600]},
+                technical_data_source: 'historical_daily_close',
+                data_quality: {technicals_source: 'historical_daily_close'}, market_open: true
             });
         }""")
         page.wait_for_function("() => document.querySelector('#spot-price').textContent === '22,222'")
         page.evaluate("""() => {
             window.__spotRequests[0].deferred.resolve({
-                price: 11111, change: -2.5, high: 11200, low: 11000,
-                open: 11150, prev_close: 11300, indicators: {}
+                spot: {price: 11111, change: -2.5, change_percent: -2.5, high: 11200, low: 11000,
+                    open: 11150, prev_close: 11300, market_open: true},
+                technicals: {}, support_resistance: {}, technical_data_source: 'placeholder',
+                data_quality: {technicals_source: 'placeholder'}, market_open: true
             });
         }""")
         # jQuery Deferred resolution invokes the registered callback synchronously.
@@ -201,9 +209,11 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
     [
         (
             {
-                "price": 0, "change": 0, "high": 0, "low": 0, "open": 0,
-                "prev_close": 0,
-                "indicators": {"rsi": 0, "macd": 0, "support": 0, "resistance": 0},
+                "spot": {"price": 0, "change": 0, "change_percent": 0, "high": 0, "low": 0, "open": 0, "prev_close": 0},
+                "technicals": {"rsi": 0, "macd": {"macd": 0}, "ema20": 0, "ema50": 0, "adx": 0, "atr": 0, "vwap": 0},
+                "support_resistance": {"support": [0], "resistance": [0]},
+                "technical_data_source": "historical_daily_close",
+                "data_quality": {"technicals_source": "historical_daily_close"}, "market_open": True,
             },
             {
                 "#spot-price": "0", "#spot-change": "▲ 0.00%", "#spot-high": "0",
@@ -214,8 +224,11 @@ def test_market_spot_browser_ignores_late_response_from_previous_symbol():
         ),
         (
             {
-                "price": None, "change": None, "high": None, "open": "",
-                "indicators": {"rsi": None, "macd": "", "support": None},
+                "spot": {"price": None, "change": None, "change_percent": None, "high": None, "open": "", "prev_close": None},
+                "technicals": {"rsi": None, "macd": {"macd": ""}, "ema20": None, "ema50": None, "adx": None, "atr": None, "vwap": None},
+                "support_resistance": {"support": [None], "resistance": [None]},
+                "technical_data_source": "historical_daily_close",
+                "data_quality": {"technicals_source": "historical_daily_close"}, "market_open": True,
             },
             {
                 "#spot-price": "--", "#spot-change": "--", "#spot-high": "--",
