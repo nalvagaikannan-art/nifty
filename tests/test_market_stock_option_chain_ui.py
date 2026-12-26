@@ -66,7 +66,8 @@ def test_market_spot_display_preserves_real_zero_and_rejects_missing_values():
     assert "$('#spot-low').text(marketNumber(spot.low, 2));" in source
     assert "$('#spot-open').text(marketNumber(spot.open, 2));" in source
     assert "$('#spot-prev').text(marketNumber(spot.prev_close, 2));" in source
-    assert "spot.change_percent !== null && spot.change_percent !== undefined ? spot.change_percent : spot.change" in source
+    assert "var chg = spot.change_percent !== null && spot.change_percent !== undefined" in source
+    assert "? spot.change_percent : spot.change" in source
     assert "$('#spot-change').html(marketPercent(chg));" in source
     assert "function marketPercent(value)" in source
     assert "'/api/analysis/decision/'" in source
