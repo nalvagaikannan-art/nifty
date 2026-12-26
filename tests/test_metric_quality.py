@@ -123,3 +123,16 @@ def test_option_chain_freshness_helper_fails_closed_for_missing_and_invalid():
     from app.services.option_chain_freshness import assess_option_chain_freshness
     assert assess_option_chain_freshness(None)["stale"] is True
     assert assess_option_chain_freshness("invalid")["reason"] == "invalid_fetched_at"
+
+
+def test_option_chain_freshness_rejects_timestamp_beyond_future_skew():
+    from datetime import datetime, timedelta, timezone
+    from app.services.option_chain_freshness import assess_option_chain_freshness
+
+    now = datetime(2026, 12, 26, 10, 0, tzinfo=timezone.utc)
+    future = (now + timedelta(seconds=6)).isoformat()
+    result = assess_option_chain_freshness(future, now=now)
+
+    assert result["fresh"] is False
+    assert result["stale"] is True
+    assert result["reason"] == "fetched_at_in_future"
