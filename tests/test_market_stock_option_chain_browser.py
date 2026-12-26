@@ -264,7 +264,7 @@ def test_market_spot_browser_preserves_zero_and_marks_missing(spot_payload, expe
             window.__spotRequests = [];
             const originalGet = $.get;
             $.get = function(url, ...args) {
-                if (String(url).includes('/api/market/spot/')) {
+                if (String(url).includes('/api/analysis/decision/')) {
                     const deferred = $.Deferred();
                     const xhr = deferred.promise();
                     xhr.readyState = 1;
