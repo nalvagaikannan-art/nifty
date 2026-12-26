@@ -107,10 +107,17 @@ def make_row(**overrides):
             "strike": 25000,
             "entry_price": 150,
             "sl": 120,
+            "t1": 180,
+            "t2": 210,
+            "t3": 240,
+            "rr": 2,
         },
         trade_levels={
             "option_entry": 150,
             "option_sl": 120,
+            "option_t1": 180,
+            "option_t2": 210,
+            "option_t3": 240,
             "option_rr_ratio": 2,
         },
         lot_size=65,
@@ -164,6 +171,10 @@ async def test_calls_snapshot_allows_only_fully_valid_entry(monkeypatch):
     "strike_mismatch",
     "entry_mismatch",
     "stop_mismatch",
+    "target_1_mismatch",
+    "target_2_mismatch",
+    "target_3_mismatch",
+    "rr_mismatch",
     "lot_size_mismatch",
 ])
 @pytest.mark.asyncio
@@ -192,6 +203,10 @@ async def test_calls_snapshot_fails_closed_without_matching_v2_authority(
             "strike_mismatch": ("strike", 25100),
             "entry_mismatch": ("entry_price", 151),
             "stop_mismatch": ("sl", 119),
+            "target_1_mismatch": ("t1", 181),
+            "target_2_mismatch": ("t2", 211),
+            "target_3_mismatch": ("t3", 241),
+            "rr_mismatch": ("rr", 1.25),
             "lot_size_mismatch": ("lot_size", 30),
         }
         key, value = keys[mutation]

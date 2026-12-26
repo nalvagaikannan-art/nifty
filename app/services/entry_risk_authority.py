@@ -124,6 +124,14 @@ def build_entry_risk_authority(
     entry = _number(trade_levels.get("option_entry"))
     stop = _number(trade_levels.get("option_sl"))
     option_rr = _number(trade_levels.get("option_rr_ratio"))
+    option_targets = {
+        "t1": _number(trade_levels.get("option_t1")),
+        "t2": _number(trade_levels.get("option_t2")),
+        "t3": _number(trade_levels.get("option_t3")),
+    }
+    has_option_targets = any(
+        key in trade_levels for key in ("option_t1", "option_t2", "option_t3")
+    )
 
     if entry is None or stop is None or entry <= stop:
         return finish("ERROR", ["Canonical option entry and stop-loss prices are invalid"])
@@ -169,6 +177,28 @@ def build_entry_risk_authority(
         return finish("ERROR", ["Maximum loss does not match risk per lot multiplied by lots"])
     if option_rr is None or option_rr <= 0:
         return finish("ERROR", ["Option risk-reward ratio is invalid"])
+    if has_option_targets:
+        target_values = [option_targets[key] for key in ("t1", "t2", "t3")]
+        if (
+            any(value is None or value <= 0 for value in target_values)
+            or not entry < target_values[0] < target_values[1] < target_values[2]
+        ):
+            return finish("ERROR", ["Canonical option premium targets are missing or invalid"])
+        contract_targets = {
+            key: _number(selected_contract.get(key)) for key in ("t1", "t2", "t3")
+        }
+        contract_rr = _number(selected_contract.get("rr"))
+        if (
+            any(value is None for value in contract_targets.values())
+            or any(
+                not math.isclose(contract_targets[key], option_targets[key],
+                                 rel_tol=0.0, abs_tol=0.05)
+                for key in ("t1", "t2", "t3")
+            )
+            or contract_rr is None
+            or not math.isclose(contract_rr, option_rr, rel_tol=0.0, abs_tol=0.01)
+        ):
+            return finish("ERROR", ["Selected contract targets or R:R do not match canonical trade levels"])
 
     contract_snapshot = {
         "symbol": symbol,
@@ -178,6 +208,9 @@ def build_entry_risk_authority(
         "entry_price": contract_entry,
         "sl": contract_stop,
     }
+    if has_option_targets:
+        contract_snapshot.update(option_targets)
+        contract_snapshot["rr"] = option_rr
     for key in (
         "ltp", "bid", "ask", "price_source", "live_ws",
         "live_ws_source", "live_ws_received_at", "oi", "volume",
@@ -196,6 +229,7 @@ def build_entry_risk_authority(
         "max_loss": max_loss,
         "risk_per_lot": risk_per_lot,
         "option_rr_ratio": option_rr,
+        "option_targets": option_targets if has_option_targets else None,
         "warnings": warnings,
     }
     return finish("APPROVED", _reasons(risk_assessment.get("reasons")))
@@ -292,6 +326,33 @@ def is_entry_risk_approved(authority: Any) -> bool:
             return False
         if option_rr is None or option_rr <= 0:
             return False
+        frozen_targets = snapshot.get("option_targets")
+        # New snapshots freeze the target ladder. Require every candidate field
+        # whenever that frozen ladder exists; only legacy snapshots with no
+        # frozen ladder retain the historical compatibility path.
+        if frozen_targets is not None or any(
+            key in contract for key in ("t1", "t2", "t3", "rr")
+        ):
+            targets = [_number(contract.get(key)) for key in ("t1", "t2", "t3")]
+            if (
+                not isinstance(frozen_targets, Mapping)
+                or any(value is None or value <= 0 for value in targets)
+                or not entry < targets[0] < targets[1] < targets[2]
+                or any(
+                    _number(frozen_targets.get(key)) is None
+                    or not math.isclose(
+                        _number(contract.get(key)), _number(frozen_targets.get(key)),
+                        rel_tol=0.0, abs_tol=0.05
+                    )
+                    for key in ("t1", "t2", "t3")
+                )
+                or _number(contract.get("rr")) is None
+                or not math.isclose(
+                    _number(contract.get("rr")), option_rr,
+                    rel_tol=0.0, abs_tol=0.01
+                )
+            ):
+                return False
         return True
     except (TypeError, ValueError, OverflowError, AttributeError):
         return False

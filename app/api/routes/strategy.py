@@ -75,6 +75,18 @@ def _signal_action_for_entry(best: str, lifecycle_state: str,
     return str(best or "WAIT").upper() if fresh_entry_allowed else "WAIT"
 
 
+def _candidate_contract_snapshot(
+    candidate_action, risk_assessed_action, canonical_contract, selected_contract
+):
+    """Persist the exact canonical contract used by the risk authority."""
+    if str(candidate_action or "").upper() == str(risk_assessed_action or "").upper():
+        if isinstance(canonical_contract, dict) and canonical_contract:
+            return dict(canonical_contract)
+        if isinstance(selected_contract, dict) and selected_contract:
+            return dict(selected_contract)
+    return None
+
+
 def _candidate_price_levels(candidate_action, preferred_side, price_levels):
     """Return spot levels only when the BUY action matches the overview direction."""
     if not isinstance(price_levels, dict):
@@ -1562,6 +1574,9 @@ async def strike_recommendation(
                 _best_strike_pick["t3"] = v2_trade_levels.get(
                     "option_t3", _best_strike_pick.get("t3")
                 )
+                _best_strike_pick["rr"] = v2_trade_levels.get(
+                    "option_rr_ratio", _best_strike_pick.get("rr")
+                )
                 _delta_basis = (
                     "real delta"
                     if v2_trade_levels.get("delta_is_real") is True
@@ -1654,12 +1669,13 @@ async def strike_recommendation(
 
         if not _is_wait_candidate:
             try:
-                if (
-                    _candidate_action == _risk_assessed_action
-                    and _selected_candidate_contract
-                ):
-                    _candidate_contract = dict(_selected_candidate_contract)
-                else:
+                _candidate_contract = _candidate_contract_snapshot(
+                    _candidate_action,
+                    _risk_assessed_action,
+                    _best_strike_pick,
+                    _selected_candidate_contract,
+                )
+                if _candidate_contract is None:
                     _candidate_picks = _pick_strikes(
                         chain,
                         _candidate_action.endswith("CE"),

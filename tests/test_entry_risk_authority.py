@@ -291,3 +291,66 @@ def test_validator_rejects_inconsistent_max_loss():
     authority = approved_authority()
     authority["snapshot"]["max_loss"] = 2500
     assert is_entry_risk_approved(authority) is False
+
+
+def test_authority_freezes_canonical_option_target_ladder_and_rr():
+    inputs = {
+        "selected_contract": {
+            "symbol": "NIFTY", "expiry": "2026-11-12", "strike": 26000,
+            "type": "CE", "entry_price": 120, "sl": 100,
+            "t1": 140, "t2": 160, "t3": 170, "rr": 2.0,
+        },
+        "trade_levels": {
+            "option_entry": 120, "option_sl": 100,
+            "option_t1": 140, "option_t2": 160, "option_t3": 170,
+            "option_rr_ratio": 2.0,
+        },
+    }
+    authority = approved_authority(**inputs)
+    assert authority["status"] == "APPROVED"
+    assert is_entry_risk_approved(authority) is True
+
+    authority["snapshot"]["selected_contract"]["t2"] = 161
+    assert is_entry_risk_approved(authority) is False
+
+
+def test_builder_rejects_candidate_targets_that_differ_from_canonical_levels():
+    contract = {
+        "symbol": "NIFTY", "expiry": "2026-11-12", "strike": 26000,
+        "type": "CE", "entry_price": 120, "sl": 100,
+        "t1": 140, "t2": 161, "t3": 170, "rr": 2.0,
+    }
+    levels = {
+        "option_entry": 120, "option_sl": 100,
+        "option_t1": 140, "option_t2": 160, "option_t3": 170,
+        "option_rr_ratio": 2.0,
+    }
+    authority = approved_authority(selected_contract=contract, trade_levels=levels)
+    assert authority["status"] == "ERROR"
+    assert authority["allowed"] is False
+
+
+
+def test_validator_rejects_removal_of_entire_frozen_target_ladder():
+    authority = approved_authority(
+        selected_contract={
+            "symbol": "NIFTY", "expiry": "2026-11-12", "strike": 26000,
+            "type": "CE", "entry_price": 120, "sl": 100,
+            "t1": 140, "t2": 160, "t3": 170, "rr": 2.0,
+        },
+        trade_levels={
+            "option_entry": 120, "option_sl": 100,
+            "option_t1": 140, "option_t2": 160, "option_t3": 170,
+            "option_rr_ratio": 2.0,
+        },
+    )
+    contract = authority["snapshot"]["selected_contract"]
+    contract.pop("t1", None)
+    contract.pop("t2", None)
+    contract.pop("t3", None)
+    contract.pop("rr", None)
+
+    assert authority["snapshot"]["option_targets"] == {
+        "t1": 140.0, "t2": 160.0, "t3": 170.0
+    }
+    assert is_entry_risk_approved(authority) is False

@@ -295,6 +295,10 @@ async def _apply_entry_risk_authority(result: dict, market_data: dict) -> dict:
                 selected_contract.update({
                     "entry_price": trade_levels.get("option_entry"),
                     "sl": trade_levels.get("option_sl"),
+                    "t1": trade_levels.get("option_t1"),
+                    "t2": trade_levels.get("option_t2"),
+                    "t3": trade_levels.get("option_t3"),
+                    "rr": trade_levels.get("option_rr_ratio"),
                     "expiry": (
                         selected_contract.get("expiry")
                         or chain.get("expiry")
@@ -357,6 +361,7 @@ async def _apply_entry_risk_authority(result: dict, market_data: dict) -> dict:
         selected_contract["t1"] = trade_levels.get("option_t1")
         selected_contract["t2"] = trade_levels.get("option_t2")
         selected_contract["t3"] = trade_levels.get("option_t3")
+        selected_contract["rr"] = trade_levels.get("option_rr_ratio")
         result["recommended_option"] = selected_contract
     elif lifecycle in ("CONFIRMED_CALL", "CONFIRMED_PUT") and action in (
         "BUY CE", "BUY PE", "SELL CE", "SELL PE"
