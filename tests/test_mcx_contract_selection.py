@@ -63,3 +63,18 @@ def test_mcx_workspace_exposes_and_uses_selected_contract():
     assert "selectedContract=contracts.length?String(contracts[0].tradingsymbol||''):''" in template
     assert "mx-contract-select').addEventListener('change'" in template
     assert "?tradingsymbol='+encodeURIComponent(selectedContract)" in template
+
+
+def test_mcx_analysis_requires_explicit_contract_selection():
+    class FakeAngel:
+        async def get_mcx_futures_contracts(self, commodity):
+            return [{"tradingsymbol": "GOLD27FEB27FUT", "expiry": "2027-02-27"}]
+
+        get_mcx_futures_candle_data = AsyncMock()
+
+    fake = FakeAngel()
+    result = asyncio.run(get_mcx_analysis("GOLD", None, fake))
+    assert result["action"] == "WAIT"
+    assert result["eligible"] is False
+    assert "not in the active verified contract master" in result["reason"]
+    fake.get_mcx_futures_candle_data.assert_not_awaited()
