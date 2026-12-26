@@ -332,7 +332,18 @@ def test_builder_rejects_candidate_targets_that_differ_from_canonical_levels():
 
 
 def test_validator_rejects_removal_of_entire_frozen_target_ladder():
-    authority = approved_authority()
+    authority = approved_authority(
+        selected_contract={
+            "symbol": "NIFTY", "expiry": "2026-11-12", "strike": 26000,
+            "type": "CE", "entry_price": 120, "sl": 100,
+            "t1": 140, "t2": 160, "t3": 170, "rr": 2.0,
+        },
+        trade_levels={
+            "option_entry": 120, "option_sl": 100,
+            "option_t1": 140, "option_t2": 160, "option_t3": 170,
+            "option_rr_ratio": 2.0,
+        },
+    )
     contract = authority["snapshot"]["selected_contract"]
     contract.pop("t1", None)
     contract.pop("t2", None)
