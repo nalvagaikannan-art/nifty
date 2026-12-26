@@ -1,6 +1,6 @@
 # NIFTY PRO — Copilot Instructions
 
-AI NIFTY Option Analyzer PRO is a Python/FastAPI application for read-only market analysis and options decision support.
+AI NIFTY Option Analyzer PRO is a Python/FastAPI application for market analysis and options decision support. Broker market-data integrations must remain read-only. The application may write paper-only simulated trades, paper fills, and internal analysis ledgers; these are not live broker orders or real-money execution.
 The supported operating mode is paper-only; do not add or enable broker order execution or live trading.
 
 ## Build, test, and lint
@@ -23,7 +23,7 @@ The supported operating mode is paper-only; do not add or enable broker order ex
 
 - Keep database sessions short and transactions bounded. Avoid holding SQLite write transactions across network calls or slow processing.
 - Use the existing batching, locking, retry, and async patterns. Add regression tests for database-locking and concurrent-worker changes.
-- Do not change schemas or perform data migrations without a reviewed migration and rollback plan.
+- Additive schema changes may be proposed when needed, with compatibility tests and a reviewed migration plan and rollback steps where applicable. Do not make destructive schema changes or run production migrations without explicit human approval.
 
 ## Engineering workflow
 
@@ -35,7 +35,8 @@ The supported operating mode is paper-only; do not add or enable broker order ex
 
 ## Production boundary
 
-- Do not deploy, restart production services, edit production configuration, or write to production databases from Copilot tasks.
+- Do not deploy, restart production services, edit production configuration, or connect to, read from, or write to production databases from Copilot tasks.
+- Do not establish live broker sessions from Copilot tasks. Use mocked broker responses, isolated test databases, and explicitly approved non-production provider sessions only.
 - Any proposed production-impacting change must include a dry-run or read-only validation path, backup/rollback steps, and an explicit human approval gate.
 - Default to a pull request and CI validation. Never merge a PR or change branch protection, secrets, IAM, or cloud resources without explicit approval.
 
