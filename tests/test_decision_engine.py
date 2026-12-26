@@ -719,3 +719,66 @@ def test_stale_option_chain_cannot_restore_previous_active_call(monkeypatch):
     assert result["preferred_side"] == "NONE"
     assert result["recommended_strike"] == "NONE"
     assert engine._signal_state["NIFTY"]["side"] == "NONE"
+
+
+
+def test_no_trade_regime_reason_is_included_in_decision_trace(monkeypatch):
+    import app.services.decision_engine as engine
+
+    captured = {}
+    monkeypatch.setattr(
+        engine,
+        "classify_market_regime",
+        lambda _data: {
+            "regime": "NO_TRADE",
+            "confidence": "HIGH",
+            "no_trade": True,
+            "hard_no_trade": True,
+            "reasons": ["Closing 30 min — avoid new entries"],
+            "no_trade_reason": "Closing 30 min — avoid new entries",
+        },
+    )
+    monkeypatch.setattr(
+        engine,
+        "record_decision_trace",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    result = run_decision_engine(bullish_market_data())
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any(
+        "MARKET_REGIME_NO_TRADE: Closing 30 min" in reason
+        for reason in captured["gate_reasons"]
+    )
+    assert captured["regime_no_trade_reason"] == "Closing 30 min — avoid new entries"
+
+
+def test_no_trade_without_classifier_reason_is_explicitly_marked(monkeypatch):
+    import app.services.decision_engine as engine
+
+    captured = {}
+    monkeypatch.setattr(
+        engine,
+        "classify_market_regime",
+        lambda _data: {
+            "regime": "NO_TRADE",
+            "confidence": "HIGH",
+            "no_trade": True,
+            "hard_no_trade": True,
+            "reasons": [],
+            "no_trade_reason": "",
+        },
+    )
+    monkeypatch.setattr(
+        engine,
+        "record_decision_trace",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    run_decision_engine(bullish_market_data())
+    assert any(
+        "MARKET_REGIME_NO_TRADE: reason unavailable from classifier" in reason
+        for reason in captured["gate_reasons"]
+    )
+    assert captured["regime_no_trade_reason"] == ""
