@@ -36,6 +36,7 @@ def _mock_fetcher(spot_price: float = 24650.0, prices=None, market_open: bool = 
     fetcher.get_option_chain.return_value = {
         "symbol": "NIFTY", "expiry": "28-Aug-2025", "all_expiries": ["28-Aug-2025"],
         "underlying_price": spot_price,
+        "fetched_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         "data": [
             {"strikePrice": spot_price - 50, "expiryDate": "28-Aug-2025",
              "CE": {"openInterest": 50000, "changeinOpenInterest": 1000, "totalTradedVolume": 5000,
