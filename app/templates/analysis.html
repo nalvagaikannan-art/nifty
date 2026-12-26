@@ -576,6 +576,7 @@ $(function() {
           border:0, borderTop:'1px solid var(--border)'});
 
 var curSym   = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
+var analysisDisplayedKey = curSym + '|';
 var apiCache = {};
 var analysisLoadSeq = 0;
 
@@ -586,6 +587,44 @@ var analysisInFlightExpiry = '';
 var analysisPendingLoad = null;
 
 function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
+
+// Never leave the previous symbol/expiry's metrics visible while the next
+// request is pending or after it fails. Same-symbol routine refreshes keep
+// the last completed snapshot; only a selection-key change clears the view.
+function resetAnalysisForSymbol(symbol, displayKey){
+  analysisDisplayedKey = displayKey;
+  $('#sig-badge').text('LOADING').attr('class','ai-badge wait');
+  $('#bull-val,#bear-val,#sig-conf').text('--');
+  $('#bull-bar,#bear-bar').css('width','0%');
+  $('#sig-calibration,#data-completeness,#market-regime-badge').text('');
+  $('#sig-risk,#sig-forecast,#sig-volatility').text('--');
+  $('#tf-5,#tf-15,#tf-1h').text('N/A');
+  $('#a-pcr,#a-vix,#a-mp').text('N/A');
+  $('#signal-lifecycle-state').text('WAIT');
+  $('#signal-confirmation-count').text('0 / 3');
+  $('#signal-active-side').text('NONE');
+  $('#session-phase,#session-day-type,#session-tf,#session-vwap,#session-volatility,#session-transition,#session-alignment,#session-confidence,#session-state-detail').text('--');
+  $('#ai-reason').text('Loading ' + symbol + ' analysis…');
+  $('#analysis-data-summary').hide().empty();
+  $('#key-factors,#scenarios-body,#tamil-body,#dq-body,#oi-wall-shadow-body,#all-reasons,#price-levels-grid,#strategy-detail-body,#v2-factors-grid').empty();
+  $('#scenarios-card,#tamil-card,#dq-card,#oi-wall-shadow-card').hide();
+  $('#status-banners,#warnings-bar,#v2-notrade-reasons,#oi-wall-shadow-note').empty();
+  $('#v2-dashboard,#v2-trade-row,#v2-risk-row,#v2-notrade').hide();
+  $('#v2-symbol-spot,#v2-expiry,#v2-regime,#v2-regime-conf,#v2-signal,#v2-confluence,#v2-conf-quality,#v2-quality,#v2-setup,#v2-trigger,#v2-trigger-note,#v2-entry,#v2-rr,#v2-option-rr,#v2-sl,#v2-t1,#v2-t2,#v2-t3,#v2-risk,#v2-lots,#v2-maxloss,#v2-risklevel,#v2-winprob,#v2-factor-count').text('--');
+  $('#v2-action-banner').hide().text('');
+  $('#candidates-grid .cand-score').text('--');
+  $('#reversal-alert').hide();
+  $('#signal-ledger-event').hide().text('');
+  $('#signal-history-body').text('Loading ' + symbol + ' history…');
+  $('#strikes-loading').text('Loading ' + symbol + ' strategy…').show();
+  $('#strikes-grid,#strikes-wait,#strategy-box,#price-levels-card,#strategy-detail-card,#exp-move-box').hide();
+  $('#rec-option-card,#rec-option-unavailable').hide();
+  $('#rec-option-body').empty();
+  $('#wait-reasons').empty();
+  $('#strategy-name,#strategy-reason,#exp-move-text,#price-levels-basis').text('--');
+  $('#live-position-label').text('BROKER POSITION SNAPSHOT');
+  $('#live-position-status').text('Waiting for ' + symbol + ' position status…');
+}
 
 function renderRecommendedOption(rec) {
   if (!rec || !rec.available) {
@@ -692,6 +731,10 @@ function loadAll(sym, force, expiry){
   if(expiry === undefined) expiry = curExpiry;
   expiry = expiry || '';
   curExpiry = expiry;
+  var requestedDisplayKey = sym + '|' + expiry;
+  if(requestedDisplayKey !== analysisDisplayedKey){
+    resetAnalysisForSymbol(sym, requestedDisplayKey);
+  }
 
   if(analysisLoadInFlight){
     var sameAsFlight =
