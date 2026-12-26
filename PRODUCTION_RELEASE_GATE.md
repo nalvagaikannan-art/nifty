@@ -2,6 +2,45 @@
 
 Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not deployment authorization.
 
+## Current V2 status — 2026-12-26
+
+- Integration branch: `v2-institutional-upgrade`.
+- Current V2 HEAD at this review: `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406` (PR #89 merge).
+- PR #89, “Fail closed on missing or mismatched Calls entry authority”, is merged into V2.
+- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`. This is **PR-head CI evidence**, not a successful CI run for merge commit `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406`.
+- Exact merge-commit status check at this review: no workflow runs and no commit statuses were returned. Therefore exact V2 HEAD CI is **PENDING / NOT VERIFIED**.
+- At this review, GitHub reported zero open pull requests. Historical PR references later in this document must not be read as current open-PR state.
+- This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
+
+### Production runtime identity — latest recorded context, not a live host check
+
+- OCI production service: `nifty.service`, port **8001**.
+- systemd ExecStart recorded as `/home/ubuntu/nifty/venv/bin/python3 /home/ubuntu/nifty-release-4b59e99/run.py`; WorkingDirectory recorded as `/home/ubuntu/nifty`.
+- Production SQLite database: `/home/ubuntu/nifty/data/analyzer.db`.
+- The production repository/worktree is separate from the release runtime directory and has previously been reported dirty. Do not run git pull/reset/checkout/clean/stash there.
+- These are the latest recorded details available for this review, **not a fresh SSH verification**. Recheck host/service/runtime identity read-only during a separately approved release review. Do not infer the currently running code from a Git branch name.
+- Earlier historical entries in this file refer to port 8000 and other runtime directories. Those are stale snapshots, not current instructions.
+
+### Current release gates
+
+1. **Exact-SHA CI:** pending for V2 merge commit `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406`. The QA workflow must run on V2 pushes; this change is proposed separately and must itself pass CI before relying on it.
+2. **Production identity and code freeze:** pending a fresh, read-only OCI inspection and immutable identification of the currently running code and approved candidate SHA.
+3. **Four-index live-provider validation:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX must each pass real-provider checks for instrument mapping, expiry, lot size, spot, option chain, quote freshness, and WebSocket timestamp. Historical fixture/code audits do not satisfy this.
+4. **MCX/BSE scope:** MCX remains analysis-only; OPTFUT is a read-only quote probe, not a full options engine. BSE individual-stock F&O remains outside the validated release scope.
+5. **Authenticated UI smoke:** authenticated OCI checks for Basic Auth, protected routes, Dashboard, Tamil UI, Calls/Call Tracker, responsive layout, and visible fresh-call status remain to be freshly evidenced for the candidate. Do not repeat prior browser QA unless the candidate or runtime changed; reuse evidence only when exact code identity matches.
+6. **Paper-only safety:** verify runtime paper mode, live trading disabled, KILL switch ON, and fail-closed broker order paths. Never place a real order. No change may weaken the paper-only safeguards.
+7. **Database safety:** preserve the verified backup/restore evidence, but revalidate backup freshness and available disk before any maintenance. Rehearse candidate schema compatibility on an isolated copy of the current production backup; never initialize or modify production DB as part of QA.
+8. **Rollback:** full production service-and-database rollback readiness remains pending. Prior isolated lifecycle and byte-for-byte backup restore tests are useful evidence but are not a complete production rollback rehearsal.
+9. **Release approval:** freeze candidate SHA, obtain green exact-SHA CI, complete all applicable gates, and obtain separate explicit user approval before any merge/deploy/restart/production DB action.
+
+### Non-negotiable boundaries
+
+- This checklist does not authorize merge, deployment, restart, production schema initialization, production database writes, production configuration changes, or live trading.
+- Keep broker integrations read-only and application execution paper-only. Preserve KILL_SWITCH protection.
+- No production work is authorized by a GitHub PR approval or CI success alone.
+
+---
+
 ## Historical release candidate snapshot (2026-12-08)
 - Consolidated integration PR: #29 — **merged** into `qa/integration-merge-candidate-20261204`
 - Candidate branch: `qa/integration-merge-candidate-20261204`
