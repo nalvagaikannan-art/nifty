@@ -328,3 +328,18 @@ def test_builder_rejects_candidate_targets_that_differ_from_canonical_levels():
     authority = approved_authority(selected_contract=contract, trade_levels=levels)
     assert authority["status"] == "ERROR"
     assert authority["allowed"] is False
+
+
+
+def test_validator_rejects_removal_of_entire_frozen_target_ladder():
+    authority = approved_authority()
+    contract = authority["snapshot"]["selected_contract"]
+    contract.pop("t1", None)
+    contract.pop("t2", None)
+    contract.pop("t3", None)
+    contract.pop("rr", None)
+
+    assert authority["snapshot"]["option_targets"] == {
+        "t1": 140.0, "t2": 160.0, "t3": 170.0
+    }
+    assert is_entry_risk_approved(authority) is False
