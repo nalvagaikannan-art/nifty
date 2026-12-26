@@ -229,6 +229,7 @@ def build_entry_risk_authority(
         "max_loss": max_loss,
         "risk_per_lot": risk_per_lot,
         "option_rr_ratio": option_rr,
+        "option_targets": option_targets if has_option_targets else None,
         "warnings": warnings,
     }
     return finish("APPROVED", _reasons(risk_assessment.get("reasons")))
@@ -327,9 +328,19 @@ def is_entry_risk_approved(authority: Any) -> bool:
             return False
         if any(key in contract for key in ("t1", "t2", "t3", "rr")):
             targets = [_number(contract.get(key)) for key in ("t1", "t2", "t3")]
+            frozen_targets = snapshot.get("option_targets")
             if (
-                any(value is None or value <= 0 for value in targets)
+                not isinstance(frozen_targets, Mapping)
+                or any(value is None or value <= 0 for value in targets)
                 or not entry < targets[0] < targets[1] < targets[2]
+                or any(
+                    _number(frozen_targets.get(key)) is None
+                    or not math.isclose(
+                        _number(contract.get(key)), _number(frozen_targets.get(key)),
+                        rel_tol=0.0, abs_tol=0.05
+                    )
+                    for key in ("t1", "t2", "t3")
+                )
                 or _number(contract.get("rr")) is None
                 or not math.isclose(
                     _number(contract.get("rr")), option_rr,
