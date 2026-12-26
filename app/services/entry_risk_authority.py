@@ -326,9 +326,14 @@ def is_entry_risk_approved(authority: Any) -> bool:
             return False
         if option_rr is None or option_rr <= 0:
             return False
-        if any(key in contract for key in ("t1", "t2", "t3", "rr")):
+        frozen_targets = snapshot.get("option_targets")
+        # New snapshots freeze the target ladder. Require every candidate field
+        # whenever that frozen ladder exists; only legacy snapshots with no
+        # frozen ladder retain the historical compatibility path.
+        if frozen_targets is not None or any(
+            key in contract for key in ("t1", "t2", "t3", "rr")
+        ):
             targets = [_number(contract.get(key)) for key in ("t1", "t2", "t3")]
-            frozen_targets = snapshot.get("option_targets")
             if (
                 not isinstance(frozen_targets, Mapping)
                 or any(value is None or value <= 0 for value in targets)
