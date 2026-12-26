@@ -60,7 +60,9 @@ def test_mcx_workspace_exposes_and_uses_selected_contract():
 
     template = Path("app/templates/analysis.html").read_text(encoding="utf-8")
     assert 'id="mx-contract-select"' in template
-    assert "selectedContract=contracts.length?String(contracts[0].tradingsymbol||''):''" in template
+    assert "selectedContract='';" in template
+    assert "'<option value=\"\">Select exact contract…</option>'" in template
+    assert "if(contracts.length)await refreshQuote()" not in template
     assert "mx-contract-select').addEventListener('change'" in template
     assert "?tradingsymbol='+encodeURIComponent(selectedContract)" in template
 
