@@ -2479,6 +2479,16 @@ def run_decision_engine(market_data: Dict) -> Dict:
 
     # DECISION_TRACE_V1: observational only.
     _trace_gate_reasons = [str(r) for r in reasons if str(r).lstrip().startswith("🚫")]
+    _trace_regime_no_trade_reason = str(
+        regime_info.get("no_trade_reason") or ""
+    ).strip()
+    if regime == "NO_TRADE":
+        # NO_TRADE is a hard gate even when no other gate emitted a 🚫 reason.
+        # Preserve the classifier's explanation in the trace; never invent one.
+        _trace_gate_reasons.append(
+            "🚫 MARKET_REGIME_NO_TRADE: "
+            + (_trace_regime_no_trade_reason or "reason unavailable from classifier")
+        )
     try:
         record_decision_trace(
             market_data=market_data, indicators=indicator_trace_items,
@@ -2487,7 +2497,7 @@ def run_decision_engine(market_data: Dict) -> Dict:
             data_availability=availability, regime=regime,
             regime_confidence=regime_info.get("confidence", "LOW"),
             regime_reasons=regime_info.get("reasons", []),
-            regime_no_trade_reason=regime_info.get("no_trade_reason", ""),
+            regime_no_trade_reason=_trace_regime_no_trade_reason,
             session_context=session_context, raw_preferred_side=raw_preferred_side,
             preferred_side=preferred_side, lifecycle=lifecycle,
             hard_gated=hard_gated, gate_reasons=_trace_gate_reasons,
