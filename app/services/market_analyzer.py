@@ -481,19 +481,54 @@ class MarketAnalyzer:
                 cutoff_utc,
             )
 
-            if not spot:
-                raise MarketDataError(
-                    f"No valid persisted trading-session spot available "
-                    f"for closed-market fallback: {symbol}"
-                )
+            # Historical daily candles are a read-only fallback for symbols
+            # (especially F&O stocks) that were not part of the background
+            # snapshot rotation. They are never treated as a live quote.
+            hist = await self._safe_historical(symbol)
+            hist = dict(hist or {})
+            hist["market_open"] = False
+            hist["historical_replay"] = True
+            hist["stale"] = True
 
-            # Explicitly mark this as closed/stale. Never let the persisted
-            # snapshot's historical timestamp make it look like a live tick.
-            spot = dict(spot)
-            spot["market_open"] = False
-            spot["market_status_source"] = "history_db_closed_fallback"
-            spot["data_source"] = "history_db_closed_fallback"
-            spot["stale"] = True
+            if not spot:
+                latest_candle = hist.get("latest_candle") or {}
+                closes = hist.get("closes") or []
+                historical_close = safe_float(
+                    latest_candle.get("close") if isinstance(latest_candle, dict) else 0
+                )
+                if historical_close <= 0 and closes:
+                    historical_close = safe_float(closes[-1])
+                if historical_close <= 0:
+                    raise MarketDataError(
+                        f"No persisted spot or valid historical daily close available "
+                        f"for closed-market fallback: {symbol}"
+                    )
+                spot = {
+                    "symbol": symbol,
+                    "price": historical_close,
+                    "change": 0.0,
+                    "change_percent": 0.0,
+                    "high": safe_float(latest_candle.get("high", historical_close)),
+                    "low": safe_float(latest_candle.get("low", historical_close)),
+                    "open": safe_float(latest_candle.get("open", historical_close)),
+                    "prev_close": 0.0,
+                    "volume": latest_candle.get("volume", 0),
+                    "timestamp": latest_candle.get("timestamp"),
+                    "market_open": False,
+                    "market_status_source": "historical_daily_candle",
+                    "data_source": hist.get("data_source", "broker_historical_daily"),
+                    "stale": True,
+                    "historical_replay": True,
+                    "quote_observed_at": latest_candle.get("timestamp"),
+                }
+            else:
+                # Explicitly mark the persisted observation as closed/stale.
+                spot = dict(spot)
+                spot["market_open"] = False
+                spot["market_status_source"] = "history_db_closed_fallback"
+                spot["data_source"] = "history_db_closed_fallback"
+                spot["stale"] = True
+                spot["historical_replay"] = True
 
             closed_market_expiries = []
 
@@ -562,17 +597,15 @@ class MarketAnalyzer:
                 chain["market_open"] = False
                 chain["stale"] = True
 
-            # Do not run broker historical/intraday/futures calls while closed.
-            # There is deliberately no attempt to manufacture OHLC indicators
-            # from persisted spot snapshots.
-            hist = {
-                "closes": [],
-                "volumes": [],
-                "available": False,
-                "data_source": "history_db_closed_fallback",
-                "market_open": False,
-                "reason": "Market closed; live historical fetch skipped",
-            }
+            # Daily OHLC candles are historical reference data, not live quotes.
+            # Keep intraday broker calls, futures LTP, option-chain APIs and
+            # enrichment APIs disabled while the market is closed. The daily
+            # series is used only for historical technical indicators; the
+            # decision engine still hard-gates the result to WAIT.
+            hist.setdefault("data_source", "history_db_closed_fallback")
+            hist["market_open"] = False
+            hist["historical_replay"] = True
+            hist["stale"] = True
 
             # Closed-market MTF replay:
             # read the last persisted real 5-minute session and reuse the same
