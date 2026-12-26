@@ -111,6 +111,7 @@ async def get_mcx_contracts(
 @router.get("/mcx/quote/{commodity}")
 async def get_mcx_quote(
     commodity: str,
+    tradingsymbol: Optional[str] = Query(None, min_length=3, max_length=40),
     angel: AngelOneSession = Depends(get_angel_session),
 ):
     """Angel One MCX FUTCOM LTP. No NSE, Yahoo or Zerodha substitution."""
@@ -118,7 +119,7 @@ async def get_mcx_quote(
     if not key.isalnum() or not 2 <= len(key) <= 24:
         raise HTTPException(status_code=400, detail="Invalid MCX commodity name")
     try:
-        quote = await angel.get_mcx_futures_ltp(key)
+        quote = await angel.get_mcx_futures_ltp(key, tradingsymbol=tradingsymbol)
         if not quote:
             return {"available": False, "exchange": "MCX", "commodity": key, "reason": "Angel One MCX quote unavailable"}
         return {"available": True, **quote}
@@ -150,6 +151,7 @@ async def get_mcx_candles(
     commodity: str,
     interval: str = Query("FIVE_MINUTE"),
     bars: int = Query(100, ge=10, le=300),
+    tradingsymbol: Optional[str] = Query(None, min_length=3, max_length=40),
     angel: AngelOneSession = Depends(get_angel_session),
 ):
     """Historical candles from the resolved MCX FUTCOM contract only."""
@@ -160,7 +162,7 @@ async def get_mcx_candles(
     if iv not in VALID_INTERVALS:
         raise HTTPException(status_code=400, detail=f"Unsupported interval: {interval}")
     try:
-        candles = await angel.get_mcx_futures_candle_data(key, iv)
+        candles = await angel.get_mcx_futures_candle_data(key, iv, tradingsymbol=tradingsymbol)
         return {"available": bool(candles), "exchange": "MCX", "commodity": key, "interval": iv, "candles": candles[-bars:]}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"MCX candles unavailable: {exc}")
@@ -169,6 +171,7 @@ async def get_mcx_candles(
 @router.get("/mcx/analysis/{commodity}")
 async def get_mcx_analysis(
     commodity: str,
+    tradingsymbol: Optional[str] = Query(None, min_length=3, max_length=40),
     angel: AngelOneSession = Depends(get_angel_session),
 ):
     """Conservative MCX futures-only technical analysis; never NSE options logic."""
@@ -178,12 +181,21 @@ async def get_mcx_analysis(
     try:
         from app.services.mcx_analysis import analyze_mcx_futures
         contract_rows = await angel.get_mcx_futures_contracts(key)
-        contract = contract_rows[0] if contract_rows else None
+        wanted = str(tradingsymbol or "").strip().upper()
+        contract = (
+            next((row for row in contract_rows if row.get("tradingsymbol") == wanted), None)
+            if wanted else (contract_rows[0] if contract_rows else None)
+        )
         if not contract:
             return {"action": "WAIT", "eligible": False, "exchange": "MCX",
-                    "instrument": key, "reason": "No active MCX FUTCOM contract"}
-        candles = await angel.get_mcx_futures_candle_data(key, "FIVE_MINUTE")
+                    "instrument": key,
+                    "reason": "Selected MCX FUTCOM contract is not in the active verified contract master"}
+        candles = await angel.get_mcx_futures_candle_data(
+            key, "FIVE_MINUTE", tradingsymbol=contract["tradingsymbol"]
+        )
         result = analyze_mcx_futures(candles[-120:], contract)
+        result["tradingsymbol"] = contract["tradingsymbol"]
+        result["contract_expiry"] = contract["expiry"]
         return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"MCX analysis unavailable: {exc}")
