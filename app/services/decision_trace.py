@@ -145,12 +145,15 @@ def _reason_codes(
     gate_reasons: list[str],
     option_chain_quality: dict[str, Any],
     option_chain_stale: bool,
+    regime_no_trade_reason_available: bool,
 ) -> list[str]:
     codes: list[str] = []
     if not market_open:
         codes.append("MARKET_CLOSED_OR_MARKET_FLAG_MISSING")
     if regime == "NO_TRADE":
         codes.append("MARKET_REGIME_NO_TRADE")
+        if not regime_no_trade_reason_available:
+            codes.append("MARKET_REGIME_NO_TRADE_REASON_UNAVAILABLE")
     if not spot_valid:
         codes.append("INVALID_SPOT")
     if not chain_available:
@@ -424,6 +427,7 @@ def record_decision_trace(
                     gate_reasons=gate_reasons,
                     option_chain_quality=option_quality,
                     option_chain_stale=bool(chain_freshness.get("stale")),
+                    regime_no_trade_reason_available=bool(regime_no_trade_reason),
                 ),
                 "reasons": gate_reasons,
             },
