@@ -8,8 +8,8 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 - Current V2 HEAD at this review: `9a032c36e7874c2e5dad4a2f2e1b7925aa89b244` (PR #92 merge).
 - PR #89, “Fail closed on missing or mismatched Calls entry authority”, PR #90, “CI: test V2 pushes and refresh production release gate”, PR #91, “Docs: reconcile V2 release gate with exact-SHA CI”, and PR #92, “V2: Integrate option-chain freshness and trace gate diagnostics”, are merged into V2.
 - PR #90 added the `v2-institutional-upgrade` push trigger to the NIFTY-PRO QA workflow. The earlier exact merge-commit push run #659 passed for PR #90 SHA `b66ed4db822ccd7a5c026215c4b4158b62223c1b` (historical evidence). After PR #92 merged, exact merge-commit push run [#669](https://github.com/nalvagaikannan-art/nifty/actions/runs/51982569396) completed successfully for current V2 HEAD `9a032c36e7874c2e5dad4a2f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** in 50.34 seconds; the Python test suite job and all workflow steps passed.
-- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is PR-head evidence only. The exact current V2 HEAD is now independently covered by successful push CI run #659.
-- At this review, GitHub reported zero open pull requests. Historical PR references later in this document must not be read as current open-PR state.
+- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is historical PR-head evidence only. The exact current V2 HEAD is independently covered by successful merge-commit push CI run #669.
+- PR states and commit references in the historical sections below are point-in-time audit records; use the current GitHub PR list and branch HEAD for present status.
 - This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
 
 ### Production runtime identity — latest recorded context, not a live host check
