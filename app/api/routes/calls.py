@@ -58,7 +58,7 @@ def _valid_candidate_contract(contract, action, symbol):
 
 
 
-def _valid_entry_risk_authority(evidence, action, symbol, lifecycle):
+def _valid_entry_risk_authority(evidence, action, symbol, lifecycle, expiry, strike, option_type):
     """Require the frozen V2 authority to approve this exact opportunity contract."""
     import math
 
@@ -122,7 +122,10 @@ def _valid_entry_risk_authority(evidence, action, symbol, lifecycle):
         same_text(candidate.get("symbol"), selected.get("symbol"))
         and same_text(candidate.get("type"), selected.get("type"))
         and same_text(candidate.get("expiry"), selected.get("expiry"))
+        and same_text(candidate.get("expiry"), expiry)
+        and same_text(candidate.get("type"), option_type)
         and same_number(candidate.get("strike"), selected.get("strike"))
+        and same_number(candidate.get("strike"), strike)
         and same_number(candidate.get("entry_price"), selected.get("entry_price"), 0.05)
         and same_number(candidate.get("sl"), selected.get("sl"), 0.05)
         and same_number(candidate.get("lot_size"), snapshot.get("lot_size"))
@@ -230,6 +233,9 @@ async def calls_snapshot(
                     row.opportunity_action,
                     row.symbol,
                     row.lifecycle,
+                    row.expiry,
+                    row.strike,
+                    row.option_type,
                 )
                 and _valid_candidate_contract(
                     evidence.get("candidate_contract"),
