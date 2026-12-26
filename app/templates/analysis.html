@@ -90,7 +90,7 @@
     <div class="mx-stat"><div class="mx-label">Data Source</div><div class="mx-value" style="font-size:.88rem">Angel One</div><div class="mx-note">MCX only · no fallback</div></div>
   </div>
   <div class="mx-panel" id="mx-futures-panel">
-    <div class="mx-panel-head"><div><strong>Futures Analysis · FUTCOM</strong><div class="mx-note">5-minute futures candles · trend confirmation · risk references</div></div><button type="button" class="mx-action primary" id="mx-analyze">Analyse contract</button></div>
+    <div class="mx-panel-head"><div><strong>Futures Analysis · FUTCOM</strong><div class="mx-note">5-minute futures candles · trend confirmation · risk references</div></div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><label for="mx-contract-select" class="mx-note">Contract <select id="mx-contract-select" aria-label="Select MCX futures contract" style="max-width:260px;"></select></label><button type="button" class="mx-action primary" id="mx-analyze">Analyse contract</button></div></div>
     <div class="mx-grid">
       <div class="mx-stat"><div class="mx-label">Decision</div><div class="mx-value mx-decision" id="mx-action" data-action="wait">WAIT</div></div>
       <div class="mx-stat"><div class="mx-label">Entry Reference</div><div class="mx-value" id="mx-entry">--</div></div>
@@ -115,7 +115,7 @@
 <script>
 (function(){
   const root=document.getElementById('mcx-workspace'); if(!root||root.dataset.ready==='1')return; root.dataset.ready='1';
-  const $=id=>document.getElementById(id); let catalog=[],contracts=[],selected=''; let busy=false;
+  const $=id=>document.getElementById(id); let catalog=[],contracts=[],selected='',selectedContract=''; let busy=false;
   const money=v=>Number.isFinite(Number(v))&&v!==null?'₹'+Number(v).toLocaleString('en-IN',{maximumFractionDigits:2}):'--';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function api(url){const r=await fetch(url,{cache:'no-store'});const d=await r.json();if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;}
@@ -123,17 +123,25 @@
   function active(){return catalog.find(x=>x.commodity===selected)||{};}
   function renderOptions(){const c=active();$('mx-opt-count').textContent=c.options_contracts??0;$('mx-opt-types').textContent=(c.option_types||[]).join(' / ')||'No verified CE/PE';$('mx-options-state').textContent=c.options_available?'Instrument master-ல் CE மற்றும் PE contracts கண்டறியப்பட்டுள்ளன. Live option chain/quotes இன்னும் இந்த workspace-ல் இயக்கப்படவில்லை; verified quote support வரும் வரை recommendation WAIT.':'இந்த commodity-க்கு தற்போதைய master-ல் முழுமையான CE + PE coverage இல்லை. Options unavailable — WAIT.';}
   async function loadContracts(){
-    if(!selected)return; $('mx-contract-rows').innerHTML='<tr><td colspan="4">Loading contracts…</td></tr>';
+    if(!selected)return; selectedContract=''; $('mx-contract-select').innerHTML='<option value="">Loading contracts…</option>'; $('mx-analyze').disabled=true; $('mx-action').textContent='WAIT'; $('mx-action').dataset.action='wait'; $('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--'; $('mx-analysis-detail').textContent='Loading verified contracts for '+selected+'…'; $('mx-ltp').textContent='--'; $('mx-ltp-time').textContent=''; $('mx-contract-rows').innerHTML='<tr><td colspan="4">Loading contracts…</td></tr>';
     try{const d=await api('/api/market/mcx/contracts?commodity='+encodeURIComponent(selected));contracts=d.contracts||[];
       $('mx-contract-rows').innerHTML=contracts.length?contracts.map(c=>'<tr><td>'+esc(c.tradingsymbol||c.symbol||'--')+'</td><td>'+esc(c.expiry||'--')+'</td><td>'+esc(c.lot_size??'--')+'</td><td>'+money(c.tick_size)+'</td></tr>').join(''):'<tr><td colspan="4">No verified active futures contracts</td></tr>';
-      $('mx-contract-count').textContent=contracts.length+' active'; if(contracts.length)await refreshQuote();
-    }catch(e){contracts=[];$('mx-contract-rows').innerHTML='<tr><td colspan="4">Contract master unavailable: '+esc(e.message)+'</td></tr>';status('Contract data unavailable','warn');}
+      $('mx-contract-count').textContent=contracts.length+' active';
+      const previousContract=selectedContract;
+      selectedContract=contracts.some(c=>String(c.tradingsymbol||'')===previousContract)?previousContract:'';
+      $('mx-contract-select').innerHTML=contracts.length?'<option value="">Select exact contract…</option>'+contracts.map(c=>'<option value="'+esc(c.tradingsymbol)+'">'+esc(c.tradingsymbol)+' · '+esc(c.expiry)+'</option>').join(''):'<option value="">No active futures contracts</option>';
+      $('mx-contract-select').value=selectedContract;
+      $('mx-analyze').disabled=!selectedContract;
+      if(selectedContract)await refreshQuote();
+      else{$('mx-ltp').textContent='--';$('mx-ltp-time').textContent='';$('mx-analysis-detail').textContent='Select an exact verified FUTCOM contract before requesting a quote or analysis.';}
+    }catch(e){contracts=[];selectedContract='';$('mx-contract-select').innerHTML='<option value="">Contract master unavailable</option>';$('mx-analyze').disabled=true;$('mx-ltp').textContent='--';$('mx-ltp-time').textContent='';$('mx-contract-rows').innerHTML='<tr><td colspan="4">Contract master unavailable: '+esc(e.message)+'</td></tr>';$('mx-analysis-detail').textContent='Analysis unavailable: '+e.message;status('Contract data unavailable','warn');}
   }
-  async function refreshQuote(){if(!selected)return;try{const d=await api('/api/market/mcx/quote/'+encodeURIComponent(selected));if(!d.available){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=d.reason||'Quote unavailable';status('Quote unavailable','warn');return;}$('mx-ltp').textContent=money(d.ltp);$('mx-ltp-time').textContent=(d.tradingsymbol||'')+' · '+(d.observed_at||'Observed time unavailable');status('Angel One MCX data received','ok');}catch(e){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=e.message;status('Quote unavailable','warn');}}
-  async function analyze(){if(!selected||busy)return;busy=true;$('mx-analyze').disabled=true;$('mx-action').textContent='CHECKING';$('mx-analysis-detail').textContent='Fresh candles மற்றும் risk checks சரிபார்க்கப்படுகிறது…';try{const d=await api('/api/market/mcx/analysis/'+encodeURIComponent(selected));$('mx-action').textContent=d.action||'WAIT';$('mx-action').dataset.action=String(d.action||'WAIT').toLowerCase().includes('buy')?'buy':String(d.action||'WAIT').toLowerCase().includes('sell')?'sell':'wait';$('mx-entry').textContent=d.eligible?money(d.entry_reference):'--';$('mx-stop').textContent=d.eligible?money(d.stop_reference):'--';$('mx-target').textContent=d.eligible?money(d.target_reference):'--';const bits=[d.reason||'No validated setup'];if(d.last_candle_at)bits.push('Candle '+d.last_candle_at);if(d.rsi14!=null)bits.push('RSI '+d.rsi14);if(d.ema9!=null&&d.ema21!=null)bits.push('EMA9 '+d.ema9+' / EMA21 '+d.ema21);bits.push('Paper only');$('mx-analysis-detail').textContent=bits.join(' · ');}catch(e){$('mx-action').textContent='WAIT';$('mx-action').dataset.action='wait';$('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--';$('mx-analysis-detail').textContent='Analysis unavailable: '+e.message;}finally{busy=false;$('mx-analyze').disabled=false;}}
+  async function refreshQuote(){if(!selected||!selectedContract)return;try{const d=await api('/api/market/mcx/quote/'+encodeURIComponent(selected)+'?tradingsymbol='+encodeURIComponent(selectedContract));if(!d.available){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=d.reason||'Quote unavailable';status('Quote unavailable','warn');return;}$('mx-ltp').textContent=money(d.ltp);$('mx-ltp-time').textContent=(d.tradingsymbol||'')+' · '+(d.observed_at||'Observed time unavailable');status('Angel One MCX data received','ok');}catch(e){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=e.message;status('Quote unavailable','warn');}}
+  async function analyze(){if(!selected||!selectedContract||busy)return;busy=true;$('mx-analyze').disabled=true;$('mx-action').textContent='CHECKING';$('mx-analysis-detail').textContent='Fresh candles மற்றும் risk checks சரிபார்க்கப்படுகிறது…';try{const d=await api('/api/market/mcx/analysis/'+encodeURIComponent(selected)+'?tradingsymbol='+encodeURIComponent(selectedContract));$('mx-action').textContent=d.action||'WAIT';$('mx-action').dataset.action=String(d.action||'WAIT').toLowerCase().includes('buy')?'buy':String(d.action||'WAIT').toLowerCase().includes('sell')?'sell':'wait';$('mx-entry').textContent=d.eligible?money(d.entry_reference):'--';$('mx-stop').textContent=d.eligible?money(d.stop_reference):'--';$('mx-target').textContent=d.eligible?money(d.target_reference):'--';const bits=[d.reason||'No validated setup'];if(d.last_candle_at)bits.push('Candle '+d.last_candle_at);if(d.rsi14!=null)bits.push('RSI '+d.rsi14);if(d.ema9!=null&&d.ema21!=null)bits.push('EMA9 '+d.ema9+' / EMA21 '+d.ema21);bits.push('Paper only');$('mx-analysis-detail').textContent=bits.join(' · ');}catch(e){$('mx-action').textContent='WAIT';$('mx-action').dataset.action='wait';$('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--';$('mx-analysis-detail').textContent='Analysis unavailable: '+e.message;}finally{busy=false;$('mx-analyze').disabled=false;}}
   async function init(){try{const d=await api('/api/market/mcx/catalog');catalog=d.commodities||[];$('mx-commodity').innerHTML=catalog.length?catalog.map(c=>'<option value="'+esc(c.commodity)+'">'+esc(c.commodity.replace(/([A-Z]+)(M|MIC|MINI|PETAL|GUINEA|TEN|100)$/,'$1 $2'))+'</option>').join(''):'<option value="">No MCX contracts found</option>';if(!catalog.length){status('MCX catalogue unavailable','warn');$('mx-options-state').textContent='No verified MCX contracts found in Angel One master.';return;}selected=catalog[0].commodity;$('mx-commodity').value=selected;syncCounts();await loadContracts();renderOptions();$('mx-last-refresh').textContent='Updated '+new Date().toLocaleTimeString('en-IN');}catch(e){status('Catalogue unavailable','warn');$('mx-commodity').innerHTML='<option value="">Catalogue unavailable</option>';$('mx-options-state').textContent=e.message;}}
   function syncCounts(){const c=active();$('mx-fut-count').textContent=c.futures_contracts??0;renderOptions();}
-  $('mx-commodity').addEventListener('change',async e=>{selected=e.target.value;syncCounts();$('mx-action').textContent='WAIT';$('mx-action').dataset.action='wait';$('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--';await loadContracts();});
+  $('mx-commodity').addEventListener('change',async e=>{selected=e.target.value;selectedContract='';$('mx-analyze').disabled=true;syncCounts();$('mx-action').textContent='WAIT';$('mx-action').dataset.action='wait';$('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--';await loadContracts();});
+  $('mx-contract-select').addEventListener('change',async e=>{selectedContract=e.target.value;$('mx-analyze').disabled=!selectedContract;$('mx-action').textContent='WAIT';$('mx-action').dataset.action='wait';$('mx-entry').textContent=$('mx-stop').textContent=$('mx-target').textContent='--';$('mx-analysis-detail').textContent='Selected '+selectedContract+' · run analysis to refresh contract-specific data';await refreshQuote();});
   $('mx-analyze').addEventListener('click',analyze);
   $('mx-refresh').addEventListener('click',async()=>{await loadContracts();await refreshQuote();$('mx-last-refresh').textContent='Updated '+new Date().toLocaleTimeString('en-IN');});
   root.querySelectorAll('[data-mx-tab]').forEach(b=>b.addEventListener('click',()=>{root.querySelectorAll('[data-mx-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));const opt=b.dataset.mxTab==='options';$('mx-futures-panel').classList.toggle('mx-hidden',opt);$('mx-options-panel').classList.toggle('mx-hidden',!opt);}));
@@ -576,6 +584,7 @@ $(function() {
           border:0, borderTop:'1px solid var(--border)'});
 
 var curSym   = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
+var analysisDisplayedKey = curSym + '|';
 var apiCache = {};
 var analysisLoadSeq = 0;
 
@@ -586,6 +595,44 @@ var analysisInFlightExpiry = '';
 var analysisPendingLoad = null;
 
 function esc(s){ return $('<div>').text(s==null?'':String(s)).html(); }
+
+// Never leave the previous symbol/expiry's metrics visible while the next
+// request is pending or after it fails. Same-symbol routine refreshes keep
+// the last completed snapshot; only a selection-key change clears the view.
+function resetAnalysisForSymbol(symbol, displayKey){
+  analysisDisplayedKey = displayKey;
+  $('#sig-badge').text('LOADING').attr('class','ai-badge wait');
+  $('#bull-val,#bear-val,#sig-conf').text('--');
+  $('#bull-bar,#bear-bar').css('width','0%');
+  $('#sig-calibration,#data-completeness,#market-regime-badge').text('');
+  $('#sig-risk,#sig-forecast,#sig-volatility').text('--');
+  $('#tf-5,#tf-15,#tf-1h').text('N/A');
+  $('#a-pcr,#a-vix,#a-mp').text('N/A');
+  $('#signal-lifecycle-state').text('WAIT');
+  $('#signal-confirmation-count').text('0 / 3');
+  $('#signal-active-side').text('NONE');
+  $('#session-phase,#session-day-type,#session-tf,#session-vwap,#session-volatility,#session-transition,#session-alignment,#session-confidence,#session-state-detail').text('--');
+  $('#ai-reason').text('Loading ' + symbol + ' analysis…');
+  $('#analysis-data-summary').hide().empty();
+  $('#key-factors,#scenarios-body,#tamil-body,#dq-body,#oi-wall-shadow-body,#all-reasons,#price-levels-grid,#strategy-detail-body,#v2-factors-grid').empty();
+  $('#scenarios-card,#tamil-card,#dq-card,#oi-wall-shadow-card').hide();
+  $('#status-banners,#warnings-bar,#v2-notrade-reasons,#oi-wall-shadow-note').empty();
+  $('#v2-dashboard,#v2-trade-row,#v2-risk-row,#v2-notrade').hide();
+  $('#v2-symbol-spot,#v2-expiry,#v2-regime,#v2-regime-conf,#v2-signal,#v2-confluence,#v2-conf-quality,#v2-quality,#v2-setup,#v2-trigger,#v2-trigger-note,#v2-entry,#v2-rr,#v2-option-rr,#v2-sl,#v2-t1,#v2-t2,#v2-t3,#v2-risk,#v2-lots,#v2-maxloss,#v2-risklevel,#v2-winprob,#v2-factor-count').text('--');
+  $('#v2-action-banner').hide().text('');
+  $('#candidates-grid .cand-score').text('--');
+  $('#reversal-alert').hide();
+  $('#signal-ledger-event').hide().text('');
+  $('#signal-history-body').text('Loading ' + symbol + ' history…');
+  $('#strikes-loading').text('Loading ' + symbol + ' strategy…').show();
+  $('#strikes-grid,#strikes-wait,#strategy-box,#price-levels-card,#strategy-detail-card,#exp-move-box').hide();
+  $('#rec-option-card,#rec-option-unavailable').hide();
+  $('#rec-option-body').empty();
+  $('#wait-reasons').empty();
+  $('#strategy-name,#strategy-reason,#exp-move-text,#price-levels-basis').text('--');
+  $('#live-position-label').text('BROKER POSITION SNAPSHOT');
+  $('#live-position-status').text('Waiting for ' + symbol + ' position status…');
+}
 
 function renderRecommendedOption(rec) {
   if (!rec || !rec.available) {
@@ -692,6 +739,10 @@ function loadAll(sym, force, expiry){
   if(expiry === undefined) expiry = curExpiry;
   expiry = expiry || '';
   curExpiry = expiry;
+  var requestedDisplayKey = sym + '|' + expiry;
+  if(requestedDisplayKey !== analysisDisplayedKey){
+    resetAnalysisForSymbol(sym, requestedDisplayKey);
+  }
 
   if(analysisLoadInFlight){
     var sameAsFlight =
