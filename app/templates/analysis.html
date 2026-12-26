@@ -127,11 +127,12 @@
     try{const d=await api('/api/market/mcx/contracts?commodity='+encodeURIComponent(selected));contracts=d.contracts||[];
       $('mx-contract-rows').innerHTML=contracts.length?contracts.map(c=>'<tr><td>'+esc(c.tradingsymbol||c.symbol||'--')+'</td><td>'+esc(c.expiry||'--')+'</td><td>'+esc(c.lot_size??'--')+'</td><td>'+money(c.tick_size)+'</td></tr>').join(''):'<tr><td colspan="4">No verified active futures contracts</td></tr>';
       $('mx-contract-count').textContent=contracts.length+' active';
-      selectedContract=contracts.length?String(contracts[0].tradingsymbol||''):'';
-      $('mx-contract-select').innerHTML=contracts.length?contracts.map(c=>'<option value="'+esc(c.tradingsymbol)+'">'+esc(c.tradingsymbol)+' · '+esc(c.expiry)+'</option>').join(''):'<option value="">No active futures contracts</option>';
-      $('mx-contract-select').value=selectedContract;
-      $('mx-analyze').disabled=!selectedContract;
-      if(contracts.length)await refreshQuote();
+      selectedContract='';
+      $('mx-contract-select').innerHTML=contracts.length?'<option value="">Select exact contract…</option>'+contracts.map(c=>'<option value="'+esc(c.tradingsymbol)+'">'+esc(c.tradingsymbol)+' · '+esc(c.expiry)+'</option>').join(''):'<option value="">No active futures contracts</option>';
+      $('mx-contract-select').value='';
+      $('mx-analyze').disabled=true;
+      $('mx-ltp').textContent='--';$('mx-ltp-time').textContent='';
+      $('mx-analysis-detail').textContent='Select an exact verified FUTCOM contract before requesting a quote or analysis.';
     }catch(e){contracts=[];selectedContract='';$('mx-contract-select').innerHTML='<option value="">Contract master unavailable</option>';$('mx-analyze').disabled=true;$('mx-ltp').textContent='--';$('mx-ltp-time').textContent='';$('mx-contract-rows').innerHTML='<tr><td colspan="4">Contract master unavailable: '+esc(e.message)+'</td></tr>';$('mx-analysis-detail').textContent='Analysis unavailable: '+e.message;status('Contract data unavailable','warn');}
   }
   async function refreshQuote(){if(!selected||!selectedContract)return;try{const d=await api('/api/market/mcx/quote/'+encodeURIComponent(selected)+'?tradingsymbol='+encodeURIComponent(selectedContract));if(!d.available){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=d.reason||'Quote unavailable';status('Quote unavailable','warn');return;}$('mx-ltp').textContent=money(d.ltp);$('mx-ltp-time').textContent=(d.tradingsymbol||'')+' · '+(d.observed_at||'Observed time unavailable');status('Angel One MCX data received','ok');}catch(e){$('mx-ltp').textContent='--';$('mx-ltp-time').textContent=e.message;status('Quote unavailable','warn');}}
