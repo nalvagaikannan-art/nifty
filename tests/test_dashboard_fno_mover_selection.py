@@ -24,3 +24,9 @@ def test_selecting_a_mover_keeps_the_stock_selected_in_dashboard_dropdown():
     selector = source[selector_start:selector_end]
     assert "return option.value === sym" in selector
     assert "stockSelect.value = hasStockOption ? sym : ''" in selector
+
+
+def test_fno_scan_status_keeps_quoted_count_interpolation_valid():
+    source = DASHBOARD.read_text(encoding="utf-8")
+    assert "'Quoted '+Number(data.quoted_count||0)+' / '+Number(data.universe_count||0)" in source
+    assert "'Quoted +Number(data.quoted_count" not in source
