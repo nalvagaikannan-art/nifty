@@ -35,7 +35,7 @@ def assess_option_chain_freshness(
         fetched = datetime.fromisoformat(value)
     except (TypeError, ValueError, OverflowError):
         return {
-            "available": False,
+            "fresh": False,
             "stale": True,
             "age_seconds": None,
             "max_age_seconds": float(max_age_seconds),
