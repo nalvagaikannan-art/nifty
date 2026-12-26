@@ -120,6 +120,7 @@ def _valid_entry_risk_authority(evidence, action, symbol, lifecycle, expiry, str
 
     if not (
         same_text(candidate.get("symbol"), selected.get("symbol"))
+        and same_text(candidate.get("symbol"), symbol)
         and same_text(candidate.get("type"), selected.get("type"))
         and same_text(candidate.get("expiry"), selected.get("expiry"))
         and same_text(candidate.get("expiry"), expiry)
