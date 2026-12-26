@@ -50,7 +50,7 @@ def make_row(**overrides):
         "quality_score": 80,
         "confidence": 80,
         "reference_price": 25000,
-        "expiry": None,
+        "expiry": "2026-12-24",
         "strike": 25000,
         "option_type": "CE",
         "tradingsymbol": "NIFTY",
