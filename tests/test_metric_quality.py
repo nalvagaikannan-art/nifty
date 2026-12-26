@@ -95,3 +95,44 @@ def test_analysis_metric_quality_preserves_verified_sources():
     assert result["vix_quality"]["source"] == "nse_allIndices"
     assert result["pcr_quality"]["available"] is True
     assert result["option_chain_valid"] is True
+
+
+def test_option_chain_freshness_metadata_is_preserved_by_strategy_payload():
+    result = _metric_quality_payload({
+        "vix": 13.0,
+        "pcr": 1.1,
+        "pcr_quality": {
+            "available": True,
+            "source": "angel_one",
+            "fetched_at": "2026-12-26T10:00:00+05:30",
+            "observed_at": None,
+            "age_seconds": 12.5,
+            "max_age_seconds": 60.0,
+            "stale": False,
+            "freshness_reason": None,
+        },
+        "option_chain_valid": True,
+        "option_chain": {"data": [{"CE": {}}]},
+    })
+    assert result["pcr_quality"]["age_seconds"] == 12.5
+    assert result["pcr_quality"]["max_age_seconds"] == 60.0
+    assert result["pcr_quality"]["stale"] is False
+
+
+def test_option_chain_freshness_helper_fails_closed_for_missing_and_invalid():
+    from app.services.option_chain_freshness import assess_option_chain_freshness
+    assert assess_option_chain_freshness(None)["stale"] is True
+    assert assess_option_chain_freshness("invalid")["reason"] == "invalid_fetched_at"
+
+
+def test_option_chain_freshness_rejects_timestamp_beyond_future_skew():
+    from datetime import datetime, timedelta, timezone
+    from app.services.option_chain_freshness import assess_option_chain_freshness
+
+    now = datetime(2026, 12, 26, 10, 0, tzinfo=timezone.utc)
+    future = (now + timedelta(seconds=6)).isoformat()
+    result = assess_option_chain_freshness(future, now=now)
+
+    assert result["fresh"] is False
+    assert result["stale"] is True
+    assert result["reason"] == "fetched_at_in_future"

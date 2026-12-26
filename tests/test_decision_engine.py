@@ -6,6 +6,7 @@ sideways market ... conflicting timeframe"). No network needed — this
 exercises the pure scoring/aggregation logic in isolation.
 """
 import pytest
+from datetime import datetime, timedelta, timezone
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +26,12 @@ from app.services.decision_engine import (
 def _base(spot: float) -> dict:
     return {
         "spot": {"price": spot, "market_open": True},
+        "pcr_quality": {
+            "available": True,
+            "source": "test",
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "observed_at": None,
+        },
         "technicals": {
             "vwap": spot, "ema20": spot, "ema50": spot,
             "adx": 10, "di_plus": 15, "di_minus": 15,
@@ -652,3 +659,126 @@ def test_persistent_lifecycle_missing_market_open_fails_closed():
         assert out["preferred_side"] == "NONE", status
         assert out["signal_lifecycle"] == "WAIT", status
         assert out["signal_active_side"] == "NONE", status
+
+
+def test_live_option_chain_older_than_limit_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=61)
+    ).isoformat()
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_live_option_chain_missing_timestamp_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"].pop("fetched_at", None)
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_live_option_chain_invalid_timestamp_fails_closed():
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = "not-a-timestamp"
+    result = run_decision_engine(data)
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_fresh_live_option_chain_does_not_trigger_stale_gate():
+    data = bullish_market_data()
+    result = run_decision_engine(data)
+    assert not any("OPTION_CHAIN_STALE" in reason for reason in result["reasons"])
+
+
+def test_stale_option_chain_cannot_restore_previous_active_call(monkeypatch):
+    import app.services.decision_engine as engine
+
+    monkeypatch.setattr(engine, "_signal_state", {
+        "NIFTY": {
+            "active_side": "CALL",
+            "side": "CALL",
+            "margin": 30,
+            "lifecycle": "HOLD_CALL",
+            "last_confirmation_ts": 1000,
+        }
+    })
+    data = bullish_market_data()
+    data["pcr_quality"]["fetched_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=61)
+    ).isoformat()
+
+    result = engine.run_decision_engine(data)
+
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert result["recommended_strike"] == "NONE"
+    assert engine._signal_state["NIFTY"]["side"] == "NONE"
+
+
+
+def test_no_trade_regime_reason_is_included_in_decision_trace(monkeypatch):
+    import app.services.decision_engine as engine
+
+    captured = {}
+    monkeypatch.setattr(
+        engine,
+        "classify_market_regime",
+        lambda _data: {
+            "regime": "NO_TRADE",
+            "confidence": "HIGH",
+            "no_trade": True,
+            "hard_no_trade": True,
+            "reasons": ["Closing 30 min — avoid new entries"],
+            "no_trade_reason": "Closing 30 min — avoid new entries",
+        },
+    )
+    monkeypatch.setattr(
+        engine,
+        "record_decision_trace",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    result = run_decision_engine(bullish_market_data())
+    assert result["hard_gated"] is True
+    assert result["preferred_side"] == "NONE"
+    assert any(
+        "MARKET_REGIME_NO_TRADE: Closing 30 min" in reason
+        for reason in captured["gate_reasons"]
+    )
+    assert captured["regime_no_trade_reason"] == "Closing 30 min — avoid new entries"
+
+
+def test_no_trade_without_classifier_reason_is_explicitly_marked(monkeypatch):
+    import app.services.decision_engine as engine
+
+    captured = {}
+    monkeypatch.setattr(
+        engine,
+        "classify_market_regime",
+        lambda _data: {
+            "regime": "NO_TRADE",
+            "confidence": "HIGH",
+            "no_trade": True,
+            "hard_no_trade": True,
+            "reasons": [],
+            "no_trade_reason": "",
+        },
+    )
+    monkeypatch.setattr(
+        engine,
+        "record_decision_trace",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    run_decision_engine(bullish_market_data())
+    assert any(
+        "MARKET_REGIME_NO_TRADE: reason unavailable from classifier" in reason
+        for reason in captured["gate_reasons"]
+    )
+    assert captured["regime_no_trade_reason"] == ""

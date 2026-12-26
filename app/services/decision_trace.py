@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.services.option_chain_freshness import assess_option_chain_freshness
+
 logger = logging.getLogger(__name__)
 
 TRACE_INTERVAL_SECONDS = 60.0
@@ -142,16 +144,22 @@ def _reason_codes(
     required_confirmations: int,
     gate_reasons: list[str],
     option_chain_quality: dict[str, Any],
+    option_chain_stale: bool,
+    regime_no_trade_reason_available: bool,
 ) -> list[str]:
     codes: list[str] = []
     if not market_open:
         codes.append("MARKET_CLOSED_OR_MARKET_FLAG_MISSING")
     if regime == "NO_TRADE":
         codes.append("MARKET_REGIME_NO_TRADE")
+        if not regime_no_trade_reason_available:
+            codes.append("MARKET_REGIME_NO_TRADE_REASON_UNAVAILABLE")
     if not spot_valid:
         codes.append("INVALID_SPOT")
     if not chain_available:
         codes.append("OPTION_CHAIN_UNAVAILABLE")
+    if option_chain_stale:
+        codes.append("OPTION_CHAIN_STALE")
     if option_chain_quality and (
         option_chain_quality.get("available") is False
         or option_chain_quality.get("oi_usable") is False
@@ -239,6 +247,17 @@ def record_decision_trace(
 
         now_dt = datetime.now(timezone.utc)
         now_utc = now_dt.isoformat()
+        chain_meta = market_data.get("option_chain")
+        chain_meta = chain_meta if isinstance(chain_meta, dict) else {}
+        chain_freshness = assess_option_chain_freshness(
+            pcr_quality.get("fetched_at") or chain_meta.get("fetched_at"),
+            now=now_dt,
+        ) if spot.get("market_open") is True and (
+            _safe_number(market_data.get("pcr")) or 0
+        ) > 0 else {
+            "fresh": True, "stale": False, "age_seconds": None,
+            "max_age_seconds": 60.0, "reason": None,
+        }
         lifecycle = lifecycle if isinstance(lifecycle, dict) else {}
         gate_reasons = [_safe_text(reason, 400) for reason in (gate_reasons or [])]
         gate_reasons = [reason for reason in gate_reasons if reason]
@@ -301,6 +320,10 @@ def record_decision_trace(
                 "option_chain_source": _safe_text(pcr_quality.get("source"), 80),
                 "option_chain_fetched_at": _safe_text(pcr_quality.get("fetched_at"), 80),
                 "option_chain_observed_at": _safe_text(pcr_quality.get("observed_at"), 80),
+                "option_chain_age_seconds": _safe_number(chain_freshness.get("age_seconds")),
+                "option_chain_max_age_seconds": _safe_number(chain_freshness.get("max_age_seconds")),
+                "option_chain_stale": bool(chain_freshness.get("stale")),
+                "option_chain_freshness_reason": _safe_text(chain_freshness.get("reason"), 80),
                 "option_chain_unavailable_reason": _safe_text(pcr_quality.get("reason"), 180),
                 "vix": _safe_number(market_data.get("vix")),
                 "source_status": {
@@ -403,6 +426,8 @@ def record_decision_trace(
                     required_confirmations=required_confirmations,
                     gate_reasons=gate_reasons,
                     option_chain_quality=option_quality,
+                    option_chain_stale=bool(chain_freshness.get("stale")),
+                    regime_no_trade_reason_available=bool(regime_no_trade_reason),
                 ),
                 "reasons": gate_reasons,
             },

@@ -13,6 +13,7 @@ import pandas as pd
 from app.services.data_fetcher import DataFetcher
 from app.services.technical_indicators import TechnicalIndicators
 from app.services.option_analyzer import OptionAnalyzer
+from app.services.option_chain_freshness import assess_option_chain_freshness
 from app.services.decision_engine import run_decision_engine
 from app.services.strategy_engine import generate_option_strategy, generate_price_levels
 from app.services.history_service import save_option_chain_snapshot
@@ -337,11 +338,18 @@ class MarketAnalyzer:
             chain_valid = bool(chain.get("data")) and not opt_df.empty
             pcr_value = safe_float(pcr)
             pcr_quality = dict(result.get("pcr_quality") or {})
+            chain_freshness = assess_option_chain_freshness(
+                chain.get("fetched_at")
+            )
             pcr_quality.update({
                 "available": bool(chain_valid and pcr_value > 0),
                 "source": str(chain.get("data_source") or "unknown"),
                 "fetched_at": chain.get("fetched_at") or None,
                 "observed_at": chain.get("snapshot_timestamp") or None,
+                "age_seconds": chain_freshness["age_seconds"],
+                "max_age_seconds": chain_freshness["max_age_seconds"],
+                "stale": chain_freshness["stale"],
+                "freshness_reason": chain_freshness["reason"],
                 "reason": (
                     None if (chain_valid and pcr_value > 0)
                     else (
@@ -919,11 +927,18 @@ class MarketAnalyzer:
         _chain_valid = bool(chain.get("data")) and not opt_df.empty
         _pcr_value = safe_float(pcr)
         _chain_source = str(chain.get("data_source") or "unknown")
+        chain_freshness = assess_option_chain_freshness(
+            chain.get("fetched_at")
+        )
         pcr_quality = {
             "available": bool(_chain_valid and _pcr_value > 0),
             "source": _chain_source,
             "fetched_at": chain.get("fetched_at") or None,
-            "observed_at": None,
+            "observed_at": chain.get("snapshot_timestamp") or None,
+            "age_seconds": chain_freshness["age_seconds"],
+            "max_age_seconds": chain_freshness["max_age_seconds"],
+            "stale": chain_freshness["stale"],
+            "freshness_reason": chain_freshness["reason"],
             "reason": (
                 None if (_chain_valid and _pcr_value > 0)
                 else (
