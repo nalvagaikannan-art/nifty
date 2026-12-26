@@ -1,7 +1,7 @@
 # NIFTY PRO — Copilot Instructions
 
 AI NIFTY Option Analyzer PRO is a Python/FastAPI application for read-only market analysis and options decision support.
-It runs in a paper-only operating model; broker order execution and live trading are disabled by design.
+The supported operating mode is paper-only; do not add or enable broker order execution or live trading.
 
 ## Build, test, and lint
 
@@ -12,7 +12,8 @@ It runs in a paper-only operating model; broker order execution and live trading
 
 ## Safety invariants — never weaken
 
-- Preserve paper-only behavior: `TRADING_MODE=paper`, `LIVE_TRADING_ENABLED=false`, and `ALLOW_CRED_WRITE=0`.
+- Preserve the application's paper-mode settings: `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false`. These are application configuration keys; verify runtime status through the existing authenticated status endpoint when production state matters. Do not infer actual production environment values from repository defaults or documentation.
+- `ALLOW_CRED_WRITE` is a separate gate for the credential-settings write endpoint. Keep it disabled in production (expected value `0`); it is not a trading-mode control and must never be treated as proof that broker order execution is disabled.
 - Never add broker order placement, live-trading paths, or automatic credential writes. Market-data integrations must remain read-only.
 - Never disable, bypass, or silently reset the KILL switch or other execution safeguards.
 - Do not fabricate prices, candles, Greeks, volume, or indicators. Missing/stale provider data must remain explicitly unavailable and must not be presented as a valid neutral/zero reading.
