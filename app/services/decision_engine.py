@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 from app.services.market_regime import classify_market_regime
 from app.services.decision_trace import record_decision_trace
+from app.services.option_chain_freshness import assess_option_chain_freshness
 
 logger = logging.getLogger(__name__)
 
@@ -1866,6 +1867,31 @@ def run_decision_engine(market_data: Dict) -> Dict:
     # இல்லையெனில் → WAIT (preferred_side = "NONE")
     chain_available = market_data.get("pcr", 0) > 0
 
+    # A live directional decision must be based on a timestamped REST chain.
+    # Cached REST snapshots retain their original fetched_at; refreshing the
+    # browser response must never make an old chain appear new.
+    chain_freshness = {"fresh": True, "stale": False, "age_seconds": None,
+                       "max_age_seconds": 60.0, "reason": None}
+    if spot_data.get("market_open") is True and chain_available:
+        pcr_meta = market_data.get("pcr_quality")
+        pcr_meta = pcr_meta if isinstance(pcr_meta, dict) else {}
+        chain_meta = market_data.get("option_chain")
+        chain_meta = chain_meta if isinstance(chain_meta, dict) else {}
+        chain_freshness = assess_option_chain_freshness(
+            pcr_meta.get("fetched_at") or chain_meta.get("fetched_at")
+        )
+        if chain_freshness["stale"]:
+            preferred_side = "NONE"
+            market_bias = "Sideways"
+            risk = "High"
+            hard_gated = True
+            reasons.append(
+                "🚫 OPTION_CHAIN_STALE: live option-chain timestamp "
+                f"is missing, invalid, or older than "
+                f"{chain_freshness['max_age_seconds']:.0f}s "
+                f"(age={chain_freshness['age_seconds']})."
+            )
+
     # Directional CALL/PUT signals require real intraday confirmation.
     # Daily historical technicals remain context only.
     multi_tf = market_data.get("multi_timeframe") or {}
@@ -2478,6 +2504,8 @@ def run_decision_engine(market_data: Dict) -> Dict:
                 "market_open": spot_data.get("market_open") is True,
                 "spot_valid": spot_valid,
                 "option_chain_available": chain_available,
+                "option_chain_stale": chain_freshness["stale"],
+                "option_chain_age_seconds": chain_freshness["age_seconds"],
                 "technical_data_available": tech_available,
                 "live_intraday_technical_data": live_intraday_tech,
                 "mtf_live_valid": mtf_live_valid,
