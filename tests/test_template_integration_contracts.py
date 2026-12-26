@@ -49,6 +49,7 @@ def test_primary_page_api_contracts_are_registered():
         "/api/portfolio/positions",
         "/api/paper-trade/open",
         "/api/analysis/ai/{symbol}",
+        "/api/analysis/decision/{symbol}",
         "/api/strategy/recommend/{symbol}",
     }
 

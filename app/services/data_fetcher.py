@@ -573,7 +573,13 @@ class DataFetcher:
                     logger.debug(f"Futures volume proxy unavailable for {symbol}: {e}")
 
             health_metrics.record("angel_one", "ok")
-            return {"closes": closes, "volumes": volumes}
+            latest_candle = next((dict(row) for row in reversed(candles) if isinstance(row, dict) and row.get("close")), None)
+            return {
+                "closes": closes,
+                "volumes": volumes,
+                "latest_candle": latest_candle,
+                "data_source": "angel_one_historical",
+            }
         except Exception as e:
             health_metrics.record("angel_one", "other_error")
             logger.warning(f"Angel One historical failed for {symbol}: {e}")
@@ -666,7 +672,13 @@ class DataFetcher:
                 return None
             logger.info(f"Historical prices for {symbol} via Zerodha — {len(closes)} candles")
             health_metrics.record("zerodha", "ok")
-            return {"closes": closes, "volumes": volumes}
+            latest_candle = next((dict(row) for row in reversed(candles) if isinstance(row, dict) and row.get("close")), None)
+            return {
+                "closes": closes,
+                "volumes": volumes,
+                "latest_candle": latest_candle,
+                "data_source": "zerodha_historical",
+            }
         except Exception as e:
             health_metrics.record("zerodha", "other_error")
             logger.warning(f"Zerodha historical failed for {symbol}: {e}")

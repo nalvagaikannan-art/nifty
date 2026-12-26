@@ -530,6 +530,69 @@ def _closed_market_test_chain(expiry="27OCT2026"):
 
 
 @pytest.mark.asyncio
+async def test_closed_market_fno_stock_uses_read_only_historical_daily_close_when_snapshot_missing():
+    fetcher = _mock_fetcher(
+        spot_price=0,
+        prices=[1000.0 + index for index in range(60)],
+        market_open=False,
+    )
+    fetcher.get_historical_prices.return_value = {
+        "closes": [1000.0 + index for index in range(60)],
+        "volumes": [10000] * 60,
+        "latest_candle": {
+            "open": 1230.0,
+            "high": 1250.0,
+            "low": 1220.0,
+            "close": 1240.0,
+            "volume": 15000,
+            "timestamp": "2026-12-24T15:30:00+05:30",
+        },
+        "data_source": "angel_one_historical",
+    }
+    analyzer = MarketAnalyzer(fetcher=fetcher)
+
+    with (
+        patch("app.services.market_analyzer.is_market_hours_ist", return_value=False),
+        patch(
+            "app.services.market_analyzer.history_service.get_latest_market_snapshot_before",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "app.services.market_analyzer.history_service.get_latest_option_chain_snapshot_for_nearest_expiry_before",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "app.services.market_analyzer.history_service.get_latest_intraday_ohlc_before",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            "app.services.market_analyzer.history_service.save_market_snapshot",
+            new=AsyncMock(return_value=None),
+        ) as save_snapshot,
+    ):
+        result = await analyzer.get_full_market_overview(
+            "ADANIPORTS",
+            cache_bust="closed-stock-historical-fallback-regression",
+        )
+
+    assert result["spot"]["price"] == 1240.0
+    assert result["spot"]["data_source"] == "angel_one_historical"
+    assert result["spot"]["timestamp"] == "2026-12-24T15:30:00+05:30"
+    assert result["spot"]["historical_replay"] is True
+    assert result["spot"]["stale"] is True
+    assert result["market_open"] is False
+    assert result["technical_data_source"] == "historical_daily_close"
+    assert result["technicals"]["ema20"] > 0
+    assert result["decision"]["preferred_side"] == "NONE"
+    assert result["option_chain_valid"] is False
+    fetcher.get_historical_prices.assert_awaited_once()
+    fetcher.get_spot.assert_not_awaited()
+    fetcher.get_intraday_ohlc.assert_not_awaited()
+    fetcher.get_option_chain.assert_not_awaited()
+    save_snapshot.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_closed_market_default_expiry_uses_persisted_nearest_chain():
     fetcher = _mock_fetcher(market_open=False)
     analyzer = MarketAnalyzer(fetcher=fetcher)
