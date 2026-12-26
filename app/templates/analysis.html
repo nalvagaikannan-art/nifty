@@ -123,7 +123,7 @@
   function active(){return catalog.find(x=>x.commodity===selected)||{};}
   function renderOptions(){const c=active();$('mx-opt-count').textContent=c.options_contracts??0;$('mx-opt-types').textContent=(c.option_types||[]).join(' / ')||'No verified CE/PE';$('mx-options-state').textContent=c.options_available?'Instrument master-ல் CE மற்றும் PE contracts கண்டறியப்பட்டுள்ளன. Live option chain/quotes இன்னும் இந்த workspace-ல் இயக்கப்படவில்லை; verified quote support வரும் வரை recommendation WAIT.':'இந்த commodity-க்கு தற்போதைய master-ல் முழுமையான CE + PE coverage இல்லை. Options unavailable — WAIT.';}
   async function loadContracts(){
-    if(!selected)return; $('mx-contract-rows').innerHTML='<tr><td colspan="4">Loading contracts…</td></tr>';
+    if(!selected)return; selectedContract=''; $('mx-contract-select').innerHTML='<option value="">Loading contracts…</option>'; $('mx-ltp').textContent='--'; $('mx-ltp-time').textContent=''; $('mx-contract-rows').innerHTML='<tr><td colspan="4">Loading contracts…</td></tr>';
     try{const d=await api('/api/market/mcx/contracts?commodity='+encodeURIComponent(selected));contracts=d.contracts||[];
       $('mx-contract-rows').innerHTML=contracts.length?contracts.map(c=>'<tr><td>'+esc(c.tradingsymbol||c.symbol||'--')+'</td><td>'+esc(c.expiry||'--')+'</td><td>'+esc(c.lot_size??'--')+'</td><td>'+money(c.tick_size)+'</td></tr>').join(''):'<tr><td colspan="4">No verified active futures contracts</td></tr>';
       $('mx-contract-count').textContent=contracts.length+' active';
