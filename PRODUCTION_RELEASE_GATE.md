@@ -5,10 +5,10 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 ## Current V2 status — 2026-12-26
 
 - Integration branch: `v2-institutional-upgrade`.
-- Current V2 HEAD at this review: `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406` (PR #89 merge).
-- PR #89, “Fail closed on missing or mismatched Calls entry authority”, is merged into V2.
-- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`. This is **PR-head CI evidence**, not a successful CI run for merge commit `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406`.
-- Exact merge-commit status check at this review: no workflow runs and no commit statuses were returned. Therefore exact V2 HEAD CI is **PENDING / NOT VERIFIED**.
+- Current V2 HEAD at this review: `b66ed4db822ccd7a5c026215c4b4158b62223c1b` (PR #90 merge).
+- PR #89, “Fail closed on missing or mismatched Calls entry authority”, and PR #90, “CI: test V2 pushes and refresh production release gate”, are merged into V2.
+- PR #90 added the `v2-institutional-upgrade` push trigger to the NIFTY-PRO QA workflow. The resulting exact merge-commit push run is [GitHub Actions run #659](https://github.com/nalvagaikannan-art/nifty/actions/runs/51922622480): **completed successfully** for SHA `b66ed4db822ccd7a5c026215c4b4158b62223c1b`. The “Python test suite” job and all 17 workflow steps passed.
+- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is PR-head evidence only. The exact current V2 HEAD is now independently covered by successful push CI run #659.
 - At this review, GitHub reported zero open pull requests. Historical PR references later in this document must not be read as current open-PR state.
 - This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
 
@@ -23,7 +23,7 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 
 ### Current release gates
 
-1. **Exact-SHA CI:** pending for V2 merge commit `acbef3c4f358fbf3ea3a3e71f90f9694f7e30406`. The QA workflow must run on V2 pushes; this change is proposed separately and must itself pass CI before relying on it.
+1. **Exact-SHA CI: PASS.** NIFTY-PRO QA workflow run #659 completed successfully on exact V2 HEAD `b66ed4db822ccd7a5c026215c4b4158b62223c1b` (push event; “Python test suite” job and all 17 workflow steps passed).
 2. **Production identity and code freeze:** pending a fresh, read-only OCI inspection and immutable identification of the currently running code and approved candidate SHA.
 3. **Four-index live-provider validation:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX must each pass real-provider checks for instrument mapping, expiry, lot size, spot, option chain, quote freshness, and WebSocket timestamp. Historical fixture/code audits do not satisfy this.
 4. **MCX/BSE scope:** MCX remains analysis-only; OPTFUT is a read-only quote probe, not a full options engine. BSE individual-stock F&O remains outside the validated release scope.
@@ -38,7 +38,6 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 - This checklist does not authorize merge, deployment, restart, production schema initialization, production database writes, production configuration changes, or live trading.
 - Keep broker integrations read-only and application execution paper-only. Preserve KILL_SWITCH protection.
 - No production work is authorized by a GitHub PR approval or CI success alone.
-
 ---
 
 ## Historical release candidate snapshot (2026-12-08)
