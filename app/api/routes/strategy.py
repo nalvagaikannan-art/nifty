@@ -1562,6 +1562,9 @@ async def strike_recommendation(
                 _best_strike_pick["t3"] = v2_trade_levels.get(
                     "option_t3", _best_strike_pick.get("t3")
                 )
+                _best_strike_pick["rr"] = v2_trade_levels.get(
+                    "option_rr_ratio", _best_strike_pick.get("rr")
+                )
                 _delta_basis = (
                     "real delta"
                     if v2_trade_levels.get("delta_is_real") is True
