@@ -43,6 +43,19 @@
     <div id="market-analysis-status" class="td-neutral" style="margin-top:.75rem;font-size:.82rem;">Waiting for analysis data…</div>
 </div>
 
+<!-- Market context and option-data quality -->
+<div class="card" style="margin-bottom:1rem;">
+    <h3 style="margin-bottom:1rem;">Market Context & Data Quality</h3>
+    <div class="stat-grid" id="market-context-stats">
+        <div class="stat-box"><div class="stat-label">PCR</div><div class="stat-value" id="market-pcr">--</div><div class="stat-label" id="market-pcr-quality">Not available</div></div>
+        <div class="stat-box"><div class="stat-label">Max Pain</div><div class="stat-value" id="market-max-pain">--</div><div class="stat-label">Option-chain derived</div></div>
+        <div class="stat-box"><div class="stat-label">India VIX</div><div class="stat-value" id="market-vix">--</div><div class="stat-label" id="market-vix-quality">Not available</div></div>
+        <div class="stat-box"><div class="stat-label">Market Bias</div><div class="stat-value" id="market-bias">--</div></div>
+        <div class="stat-box"><div class="stat-label">Signal Lifecycle</div><div class="stat-value" id="market-lifecycle">WAIT</div></div>
+        <div class="stat-box"><div class="stat-label">Signal Strength</div><div class="stat-value" id="market-signal-strength">--</div></div>
+    </div>
+</div>
+
 <!-- NSE Stock F&O Option Chain: rendered only for a selected verified stock -->
 <div class="card" id="stock-option-chain-panel" style="margin-bottom:1rem;display:none;">
     <div style="display:flex;gap:.75rem;align-items:center;justify-content:space-between;flex-wrap:wrap;">
@@ -105,6 +118,9 @@ function resetMarketSpotDisplay() {
     $('#spot-price, #spot-high, #spot-low, #spot-open, #spot-prev').text('--');
     $('#spot-change, #tech-rsi, #tech-macd, #tech-support, #tech-resist, #tech-ema20, #tech-ema50, #tech-adx, #tech-atr, #tech-vwap, #tech-supertrend').text('--');
     $('#market-analysis-status').text('Loading historical/live analysis…');
+    $('#market-pcr, #market-max-pain, #market-vix, #market-bias, #market-signal-strength').text('--');
+    $('#market-lifecycle').text('WAIT');
+    $('#market-pcr-quality, #market-vix-quality').text('Not available');
 }
 
 function marketNumber(value, maximumFractionDigits) {
@@ -175,11 +191,34 @@ function loadMarket(sym) {
                 'Spot source: ' + source + ' · Observed: ' + observed +
                 ' · Technical source: ' + (d.technical_data_source || quality.technicals_source || 'unknown')
             );
-            $('#market-raw').text(JSON.stringify({symbol: requestedSymbol, spot: spot, technicals: tech,
+            var pcrQuality = d.pcr_quality || {};
+            var vixQuality = d.vix_quality || {};
+            $('#market-pcr').text(pcrQuality.available === true ? marketNumber(d.pcr, 2) : 'Unavailable');
+            $('#market-pcr-quality').text(pcrQuality.available === true ? (pcrQuality.source || 'Verified source') : (pcrQuality.reason || 'Option-chain data unavailable'));
+            $('#market-max-pain').text(d.option_chain_valid === true ? marketNumber(d.max_pain, 0) : 'Unavailable');
+            $('#market-vix').text(vixQuality.available === true ? marketNumber(d.vix, 2) : 'Unavailable');
+            $('#market-vix-quality').text(vixQuality.available === true ? (vixQuality.source || 'Verified source') : (vixQuality.reason || 'VIX data unavailable'));
+            $('#market-bias').text(d.market_bias || '--');
+            $('#market-lifecycle').text(d.signal_lifecycle || 'WAIT');
+            $('#market-signal-strength').text(marketNumber(d.signal_strength, 0));
+            var rawPayload = {symbol: requestedSymbol, spot: spot, technicals: tech,
                 technicals_daily: d.technicals_daily || {}, support_resistance: sr,
-                multi_timeframe: d.multi_timeframe || {}, data_quality: quality,
+                multi_timeframe: d.multi_timeframe || {}, pcr: d.pcr, pcr_quality: pcrQuality,
+                max_pain: d.max_pain, vix: d.vix, vix_quality: vixQuality,
+                oi_change_tracked: d.oi_change_tracked || {}, option_volume: d.option_volume || {},
+                expiry_risk: d.expiry_risk || {}, reasons: d.reasons || [],
+                signal_strength: d.signal_strength, confidence: d.confidence,
+                bull_score: d.bull_score, bear_score: d.bear_score, market_bias: d.market_bias,
+                forecast: d.forecast, risk: d.risk, strategy_reason: d.strategy_reason,
+                price_levels: d.price_levels || {}, session_state: d.session_state || {},
+                tamil_indicators: d.tamil_indicators || [], data_quality: quality,
                 option_chain_valid: d.option_chain_valid, market_open: d.market_open,
-                signal_lifecycle: d.signal_lifecycle, preferred_side: d.preferred_side}, null, 2));
+                signal_lifecycle: d.signal_lifecycle, preferred_side: d.preferred_side};
+            var raw = document.getElementById('market-raw');
+            var pre = document.createElement('pre');
+            pre.style.cssText = 'font-size:.78rem;color:var(--text2);overflow-x:auto;white-space:pre-wrap;word-break:break-word;';
+            pre.textContent = JSON.stringify(rawPayload, null, 2);
+            raw.replaceChildren(pre);
         })
         .fail(function(xhr, status) {
             if (requestId !== marketRequestId || curSym !== requestedSymbol || status === 'abort') return;
