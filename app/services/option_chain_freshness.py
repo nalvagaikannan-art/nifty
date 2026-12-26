@@ -21,7 +21,7 @@ def assess_option_chain_freshness(
     """Return freshness metadata; missing/invalid timestamps fail closed."""
     if not isinstance(fetched_at, str) or not fetched_at.strip():
         return {
-            "available": False,
+            "fresh": False,
             "stale": True,
             "age_seconds": None,
             "max_age_seconds": float(max_age_seconds),
@@ -63,7 +63,7 @@ def assess_option_chain_freshness(
     age = max(0.0, age)
     stale = age > float(max_age_seconds)
     return {
-        "available": not stale,
+        "fresh": not stale,
         "stale": stale,
         "age_seconds": round(age, 3),
         "max_age_seconds": float(max_age_seconds),
