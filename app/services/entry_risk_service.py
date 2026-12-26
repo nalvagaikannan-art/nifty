@@ -173,6 +173,15 @@ async def assess_entry_risk_authority(
 
         contract["entry_price"] = entry
         contract["sl"] = stop
+        for contract_key, level_key in (
+            ("t1", "option_t1"),
+            ("t2", "option_t2"),
+            ("t3", "option_t3"),
+        ):
+            if level_key in trade_levels:
+                contract[contract_key] = trade_levels.get(level_key)
+        if "option_rr_ratio" in trade_levels:
+            contract["rr"] = option_rr
 
         daily_loader = daily_pnl_loader or get_daily_pnl
         positions_loader = open_trades_loader or get_open_trades
