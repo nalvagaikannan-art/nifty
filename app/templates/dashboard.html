@@ -2035,13 +2035,20 @@ function ltRefreshFnoStockScan(forceRefresh){
         var volumeText = row.trade_volume != null && Number.isFinite(volume) && volume > 0 ? ' · Traded vol '+volume.toLocaleString('en-IN',{maximumFractionDigits:0}) : '';
         var high = Number(row.high), low = Number(row.low);
         var rangeText = Number.isFinite(high) && high > 0 && Number.isFinite(low) && low > 0 ? ' · Day range ₹'+low.toLocaleString('en-IN',{maximumFractionDigits:2})+'–₹'+high.toLocaleString('en-IN',{maximumFractionDigits:2}) : '';
-        return '<div class="lt-all-signal-card wait"><div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+rangeText+volumeText+'</div></div>';
+        return '<button type="button" class="lt-all-signal-card wait" data-fno-symbol="'+ltEsc(row.symbol)+'" aria-label="Select '+ltEsc(row.symbol)+' for dashboard analysis" style="width:100%;text-align:left;cursor:pointer;border:1px solid var(--lt-border);font:inherit;">'+
+          '<div class="lt-all-signal-symbol">'+ltEsc(row.symbol)+'</div><div class="lt-all-signal-action">'+sign+pct.toFixed(2)+'%</div><div class="lt-all-signal-meta">LTP ₹'+Number(row.ltp).toLocaleString('en-IN',{maximumFractionDigits:2})+' · '+(side === 'up' ? 'Top gainer' : 'Top decliner')+rangeText+volumeText+'</div>'+
+          '<div class="lt-all-signal-meta" style="margin-top:5px;font-weight:700;">Select stock → load full analysis</div></button>';
       }
       var html = '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);">TOP GAINERS</div>';
       html += gainers.length ? gainers.map(function(r){return card(r,'up');}).join('') : '<div class="lt-all-signals-note">No valid gainers quote</div>';
       html += '<div style="grid-column:1/-1;font-size:11px;font-weight:700;color:var(--lt-text3);margin-top:8px;">TOP DECLINERS</div>';
       html += losers.length ? losers.map(function(r){return card(r,'down');}).join('') : '<div class="lt-all-signals-note">No valid decliners quote</div>';
       root.innerHTML = html;
+      root.querySelectorAll('[data-fno-symbol]').forEach(function(card){
+        card.addEventListener('click', function(){
+          ltSelectFnoStock(card.getAttribute('data-fno-symbol'));
+        });
+      });
       if(status) status.textContent = 'Quoted '+Number(data.quoted_count||0)+' / '+Number(data.universe_count||0)+' F&O stocks · Missing '+Number(data.missing_count||0)+' · Observed '+ltEsc(data.observed_at||'time unavailable')+(data.cache_hit ? ' · cached snapshot' : '');
     })
     .catch(function(err){
@@ -2262,6 +2269,25 @@ function ltUpdateWatchlistSelection(){
   });
 }
 
+// A broker-verified F&O mover is a shortcut into the existing stock analysis.
+// This changes only the selected analysis symbol; it never creates an order.
+function ltSelectFnoStock(symbol){
+  var sym = String(symbol || '').trim().toUpperCase();
+  if(!sym || !/^[A-Z0-9&_-]{1,30}$/.test(sym)) return;
+  var stockSelect = document.getElementById('lt-stock-select');
+  if(stockSelect){
+    var option = Array.prototype.find.call(stockSelect.options, function(item){ return item.value === sym; });
+    if(!option){
+      option = document.createElement('option');
+      option.value = sym;
+      option.textContent = sym;
+      stockSelect.appendChild(option);
+    }
+    stockSelect.value = sym;
+  }
+  ltSetSym(null, sym);
+}
+
 // ── Symbol selector ──
 function ltSetSym(btn, sym){
   document.querySelectorAll('.lt-sym-btn').forEach(function(b){ b.classList.remove('active'); });
@@ -2269,7 +2295,14 @@ function ltSetSym(btn, sym){
   if(allIndexButton) allIndexButton.setAttribute('aria-pressed','false');
   if(btn) btn.classList.add('active');
   var stockSelect = document.getElementById('lt-stock-select');
-  if(stockSelect && stockSelect.value !== sym) stockSelect.value = '';
+  if(stockSelect){
+    // Keep the selected F&O stock visible in its dropdown. Clear it only
+    // when the user switches back to one of the four index tabs.
+    var hasStockOption = Array.prototype.some.call(stockSelect.options, function(option){
+      return option.value === sym;
+    });
+    stockSelect.value = hasStockOption ? sym : '';
+  }
   ltSym = sym;
   if(window.NiftyIndexContext) window.NiftyIndexContext.set(sym);
   document.querySelectorAll('.lt-sym-btn[data-sym]').forEach(function(b){
