@@ -53,7 +53,7 @@ def assess_option_chain_freshness(
     age = (current.astimezone(timezone.utc) - fetched.astimezone(timezone.utc)).total_seconds()
     if age < -MAX_FUTURE_SKEW_SECONDS:
         return {
-            "available": False,
+            "fresh": False,
             "stale": True,
             "age_seconds": round(age, 3),
             "max_age_seconds": float(max_age_seconds),
