@@ -61,6 +61,14 @@ def make_row(**overrides):
         "data_quality": {"market_open": True, "spot_stale": False},
         "evidence": {
             "fresh_entry_allowed": True,
+            "risk_assessed_action": "BUY CE",
+            "strategy_decision": {
+                "metadata_version": 2,
+                "signal_action": "BUY CE",
+                "fresh_entry_allowed": True,
+                "lifecycle": "CONFIRMED",
+                "entry_risk_authority": None,
+            },
             "candidate_contract_available": True,
             "candidate_contract": {
                 "symbol": "NIFTY", "type": "CE", "expiry": "2026-12-24",
@@ -77,6 +85,38 @@ def make_row(**overrides):
         },
         "invalidation": {},
     }
+    from app.services.entry_risk_authority import build_entry_risk_authority
+
+    authority = build_entry_risk_authority(
+        action="BUY CE",
+        risk_assessment={
+            "allowed": True,
+            "lots": 1,
+            "quantity": 65,
+            "max_loss": 1950,
+            "max_risk_amount": 2000,
+            "risk_per_lot": 1950,
+            "no_trade_reasons": [],
+            "reasons": ["Test approval"],
+            "warnings": [],
+        },
+        selected_contract={
+            "symbol": "NIFTY",
+            "type": "CE",
+            "expiry": "2026-12-24",
+            "strike": 25000,
+            "entry_price": 150,
+            "sl": 120,
+        },
+        trade_levels={
+            "option_entry": 150,
+            "option_sl": 120,
+            "option_rr_ratio": 2,
+        },
+        lot_size=65,
+    )
+    values["evidence"]["strategy_decision"]["entry_risk_authority"] = authority
+
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -110,6 +150,72 @@ async def test_calls_snapshot_allows_only_fully_valid_entry(monkeypatch):
     response = await fetch_snapshot(monkeypatch, make_row())
     assert response.status_code == 200
     assert response.json()["opportunities"][0]["fresh_entry_allowed"] is True
+
+
+@pytest.mark.parametrize("mutation", [
+    "missing_decision",
+    "legacy_version",
+    "missing_authority",
+    "invalid_authority",
+    "action_mismatch",
+    "symbol_mismatch",
+    "type_mismatch",
+    "expiry_mismatch",
+    "strike_mismatch",
+    "entry_mismatch",
+    "stop_mismatch",
+    "lot_size_mismatch",
+])
+@pytest.mark.asyncio
+async def test_calls_snapshot_fails_closed_without_matching_v2_authority(
+    monkeypatch, mutation
+):
+    row = make_row()
+    evidence = row.evidence
+    decision = evidence["strategy_decision"]
+    if mutation == "missing_decision":
+        evidence.pop("strategy_decision")
+    elif mutation == "legacy_version":
+        decision["metadata_version"] = 1
+    elif mutation == "missing_authority":
+        decision.pop("entry_risk_authority")
+    elif mutation == "invalid_authority":
+        decision["entry_risk_authority"]["allowed"] = False
+    elif mutation == "action_mismatch":
+        decision["signal_action"] = "BUY PE"
+    else:
+        candidate = evidence["candidate_contract"]
+        keys = {
+            "symbol_mismatch": ("symbol", "BANKNIFTY"),
+            "type_mismatch": ("type", "PE"),
+            "expiry_mismatch": ("expiry", "2027-01-28"),
+            "strike_mismatch": ("strike", 25100),
+            "entry_mismatch": ("entry_price", 151),
+            "stop_mismatch": ("sl", 119),
+            "lot_size_mismatch": ("lot_size", 30),
+        }
+        key, value = keys[mutation]
+        candidate[key] = value
+
+    response = await fetch_snapshot(monkeypatch, row)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 1
+    assert len(payload["opportunities"]) == 1
+    assert payload["opportunities"][0]["fresh_entry_allowed"] is False
+
+
+@pytest.mark.asyncio
+async def test_calls_snapshot_keeps_observation_visible_when_authority_is_missing(monkeypatch):
+    row = make_row()
+    row.evidence["strategy_decision"].pop("entry_risk_authority")
+
+    response = await fetch_snapshot(monkeypatch, row)
+
+    assert response.status_code == 200
+    opportunity = response.json()["opportunities"][0]
+    assert opportunity["action"] == "BUY CE"
+    assert opportunity["fresh_entry_allowed"] is False
 
 
 @pytest.mark.parametrize("overrides", [
