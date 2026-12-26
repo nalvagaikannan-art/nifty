@@ -74,3 +74,18 @@ def test_market_spot_display_preserves_real_zero_and_rejects_missing_values():
     assert "var tech = d.technicals || {};" in source
     assert "HISTORICAL / STALE — no fresh entry; WAIT." in source
     assert "number.toFixed(2) + '%</span>'" in source
+
+
+def test_market_page_exposes_quality_aware_stock_context_and_full_diagnostics():
+    source = MARKET_TEMPLATE.read_text(encoding="utf-8")
+    for element_id in (
+        "market-pcr", "market-pcr-quality", "market-max-pain",
+        "market-vix", "market-vix-quality", "market-bias",
+        "market-lifecycle", "market-signal-strength",
+    ):
+        assert f'id="{element_id}"' in source
+    assert "pcrQuality.available === true" in source
+    assert "vixQuality.available === true" in source
+    assert "oi_change_tracked: d.oi_change_tracked || {}" in source
+    assert "expiry_risk: d.expiry_risk || {}" in source
+    assert "raw.replaceChildren(pre)" in source
