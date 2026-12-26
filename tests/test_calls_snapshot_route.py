@@ -107,6 +107,10 @@ def make_row(**overrides):
             "strike": 25000,
             "entry_price": 150,
             "sl": 120,
+            "t1": 180,
+            "t2": 210,
+            "t3": 240,
+            "rr": 2,
         },
         trade_levels={
             "option_entry": 150,
