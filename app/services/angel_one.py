@@ -42,15 +42,15 @@ class _SmartApiSecretRedactionFilter(logging.Filter):
     _FIELD_VALUE_RE = re.compile(
         r"(?i)(['\"]?(?:x-privatekey|authorization|password|totp|clientcode|"
         r"client_id|jwtToken|refreshToken|feedToken|api_key|apikey|"
-        r"access_token|refresh_token|feed_token)['\"]?\\s*[:=]\\s*)"
-        r"(\"[^\"]*\"|'[^']*'|[^,}\\]\\s]+)"
+        r"access_token|refresh_token|feed_token)['\"]?\s*[:=]\s*)"
+        r"(\"[^\"]*\"|'[^']*'|[^,}\]\s]+)"
     )
-    _BEARER_RE = re.compile(r"(?i)(Bearer\\s+)[A-Za-z0-9._~+/-]+=*")
+    _BEARER_RE = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+=*")
 
     @classmethod
     def _redact(cls, message: str) -> str:
-        message = cls._FIELD_VALUE_RE.sub(r"\\1[REDACTED]", message)
-        return cls._BEARER_RE.sub(r"\\1[REDACTED]", message)
+        message = cls._FIELD_VALUE_RE.sub(r"\1[REDACTED]", message)
+        return cls._BEARER_RE.sub(r"\1[REDACTED]", message)
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -83,7 +83,6 @@ def _install_smartapi_log_redaction() -> None:
     for handler in sdk_logger.handlers:
         handler.addFilter(redaction_filter)
     sdk_logger._nifty_secret_redaction_installed = True
-
 
 def _optional_quote_float(quote: Dict, *keys: str) -> Optional[float]:
     """Return a broker quote value without converting missing/invalid data to zero."""
