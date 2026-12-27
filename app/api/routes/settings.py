@@ -93,11 +93,11 @@ async def save_angel_creds(payload: AngelCredsPayload):
                 detail="Angel One live feed did not stop cleanly. Credentials were not changed; retry after the feed is stopped.",
             )
 
-        default_angel_credential_store().save(credentials)
-        await angel_session.invalidate_for_credential_change()
-
-        for field, value in credentials.items():
-            setattr(settings, field, value)
+        store = default_angel_credential_store()
+        await angel_session.apply_credential_change(
+            credentials,
+            lambda: store.save(credentials),
+        )
 
         logger.info(
             "Angel One credentials updated through authenticated Settings; fields=%s",
