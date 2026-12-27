@@ -83,7 +83,9 @@ class AngelCredentialStore:
                 for field in CREDENTIAL_FIELDS
                 if isinstance(payload.get(field), str) and payload.get(field)
             }
-            return result or None
+            if set(result) != set(CREDENTIAL_FIELDS):
+                raise ValueError("Stored credential set is incomplete")
+            return result
         except (InvalidToken, UnicodeDecodeError, ValueError, OSError) as exc:
             raise CredentialStoreError("Stored Angel One credentials cannot be decrypted") from exc
 
