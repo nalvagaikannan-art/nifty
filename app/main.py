@@ -150,6 +150,23 @@ async def lifespan(app: FastAPI):
     
     from app.services.angel_one import angel_session
     from app.services.angel_live_feed import angel_live_feed
+    from app.services.credential_store import (
+        CREDENTIAL_FIELDS,
+        CredentialStoreError,
+        load_saved_angel_credentials,
+    )
+
+    # Settings-managed credentials override environment defaults. If the
+    # encrypted store exists but cannot be decrypted, fail closed rather than
+    # silently falling back to potentially obsolete environment credentials.
+    try:
+        load_saved_angel_credentials()
+    except CredentialStoreError:
+        for field in CREDENTIAL_FIELDS:
+            setattr(settings, field, None)
+        logger.error(
+            "Stored Angel One credentials could not be loaded; broker login disabled"
+        )
 
     if angel_session.is_configured:
         # Retry initial login/feed startup independently; REST remains available.
