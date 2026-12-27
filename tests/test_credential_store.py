@@ -55,3 +55,17 @@ def test_credential_store_fails_closed_when_ciphertext_is_corrupted(tmp_path):
 
     with pytest.raises(CredentialStoreError):
         store.load()
+
+
+def test_missing_encryption_key_does_not_create_replacement_key(tmp_path):
+    data_path = tmp_path / "data" / "credentials.enc"
+    key_path = tmp_path / "home" / "credentials.key"
+    store = AngelCredentialStore(data_path, key_path)
+    store.save(_credentials())
+    key_path.unlink()
+
+    with pytest.raises(CredentialStoreError):
+        store.load()
+
+    assert not key_path.exists()
+    assert data_path.exists()
