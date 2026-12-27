@@ -602,7 +602,7 @@ class AngelOneSession:
             text = " ".join(str(part) for part in parts if part is not None)
         else:
             text = str(value)
-        match = re.search(r"\\b(?:AG|AB)\\d{4}\\b", text, re.IGNORECASE)
+        match = re.search(r"\b(?:AG|AB)\d{4}\b", text, re.IGNORECASE)
         return match.group(0).upper() if match else ""
 
     @staticmethod
