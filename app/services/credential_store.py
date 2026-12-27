@@ -32,12 +32,15 @@ class AngelCredentialStore:
             Path.home() / ".config" / "nifty-pro" / "angel-credentials.key"
         )
 
-    def _fernet(self) -> Fernet:
+    def _fernet(self, create: bool = True) -> Fernet:
         self.key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             os.chmod(self.key_path.parent, 0o700)
         except OSError:
             pass
+
+        if not create and not self.key_path.exists():
+            raise CredentialStoreError("Credential encryption key is missing")
 
         try:
             fd = os.open(
@@ -72,7 +75,7 @@ class AngelCredentialStore:
             return None
         try:
             encrypted = self.data_path.read_bytes()
-            payload = json.loads(self._fernet().decrypt(encrypted).decode("utf-8"))
+            payload = json.loads(self._fernet(create=False).decrypt(encrypted).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("Invalid credential payload")
             result = {
