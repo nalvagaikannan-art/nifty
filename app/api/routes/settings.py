@@ -1,14 +1,21 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
+import asyncio
+import logging
+
 from app.config import settings
 from app.schemas import (
     SettingsConfigResponse,
     SettingsHealthResponse,
     SettingsAngelSaveResponse,
 )
+from app.services.credential_store import (
+    CREDENTIAL_FIELDS,
+    CredentialStoreError,
+    default_angel_credential_store,
+)
 from app.utils import health_metrics
-import os, re, logging
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,12 +37,7 @@ async def get_config():
 
 @router.get("/health", response_model=SettingsHealthResponse)
 async def get_health():
-    """
-    Rolling data-source health (CODE_REVIEW.md #19/#20) — NSE/Angel One
-    block-rate over the last ~50 calls this process has made. Not a
-    substitute for real uptime monitoring across a fleet, but answers
-    "is our IP getting blocked right now" without grepping logs.
-    """
+    """Rolling data-source health for the last ~50 calls in this process."""
     metrics = health_metrics.snapshot()
     return {
         "sources": metrics,
@@ -54,57 +56,68 @@ class AngelCredsPayload(BaseModel):
 
 @router.post("/angel", response_model=SettingsAngelSaveResponse)
 async def save_angel_creds(payload: AngelCredsPayload):
-    """
-    Angel One credentials-ஐ .env file-ல் write செய்யும்.
-    Production-ல் Render env vars மூலம் set செய்வது நல்லது.
-    """
-    # SECURITY: unauthenticated endpoint - disabled unless explicitly enabled
-    if os.getenv("ALLOW_CRED_WRITE") != "1":
-        raise HTTPException(status_code=403, detail="Credential write disabled. Edit .env on the server.")
-    env_path = ".env"
-    updates = {
-        "ANGEL_API_KEY":     payload.angel_api_key,
-        "ANGEL_CLIENT_ID":   payload.angel_client_id,
-        "ANGEL_PASSWORD":    payload.angel_password,
-        "ANGEL_TOTP_SECRET": payload.angel_totp_secret,
-    }
-    updates = {k: v for k, v in updates.items() if v}
+    """Save Angel One credentials encrypted at rest; never write .env or log values.
 
+    AppAuthMiddleware protects this route with the application's HTTP Basic Auth.
+    Blank fields mean "keep the currently configured value".
+    """
+    updates = {
+        field: value.strip()
+        for field, value in payload.model_dump(exclude_none=True).items()
+        if isinstance(value, str) and value.strip()
+    }
     if not updates:
-        raise HTTPException(status_code=400, detail="No credentials provided")
+        raise HTTPException(status_code=400, detail="Enter at least one credential to update.")
+
+    credentials = {
+        field: updates.get(field) or getattr(settings, field, None)
+        for field in CREDENTIAL_FIELDS
+    }
+    missing = [field for field, value in credentials.items() if not value]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail="Complete all four Angel One fields before saving. Existing configured values are retained when a field is left blank.",
+        )
+
+    # Stop the old feed before switching credentials. If a worker cannot stop,
+    # fail closed rather than leave a socket using the previous account.
+    from app.services.angel_live_feed import angel_live_feed
+    from app.services.angel_one import angel_session
 
     try:
-        # Read existing .env
-        existing = {}
-        lines = []
-        if os.path.exists(env_path):
-            with open(env_path, "r") as f:
-                lines = f.readlines()
-            for line in lines:
-                m = re.match(r'^([A-Z_]+)=(.*)$', line.strip())
-                if m:
-                    existing[m.group(1)] = m.group(2)
+        stopped = await asyncio.to_thread(angel_live_feed.stop)
+        if not stopped:
+            raise HTTPException(
+                status_code=503,
+                detail="Angel One live feed did not stop cleanly. Credentials were not changed; retry after the feed is stopped.",
+            )
 
-        # Update values
-        existing.update(updates)
+        default_angel_credential_store().save(credentials)
+        await angel_session.invalidate_for_credential_change()
 
-        # Rewrite .env
-        with open(env_path, "w") as f:
-            for k, v in existing.items():
-                f.write(f"{k}={v}\n")
+        for field, value in credentials.items():
+            setattr(settings, field, value)
 
-        # Update live settings object (takes effect without restart)
-        for k, v in updates.items():
-            attr = k.lower()
-            setattr(settings, attr, v)
-
-        logger.info(f"Angel One credentials saved to .env: {list(updates.keys())}")
-        return {"status": "saved", "keys": list(updates.keys())}
-
-    except PermissionError:
-        raise HTTPException(
-            status_code=501,
-            detail="manual — .env file write permission இல்லை. Render dashboard-ல் env vars set செய்யவும்."
+        logger.info(
+            "Angel One credentials updated through authenticated Settings; fields=%s",
+            ",".join(sorted(updates)),
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Save error: {e}")
+        return {"status": "saved", "keys": sorted(updates)}
+    except HTTPException:
+        raise
+    except (CredentialStoreError, OSError, ValueError):
+        logger.exception("Angel One credential store update failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Credentials could not be saved securely. Existing active settings were not changed.",
+        )
+    except Exception as exc:
+        logger.error(
+            "Angel One credential update failed (%s)",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Credential update failed. Existing settings were not intentionally changed.",
+        )
