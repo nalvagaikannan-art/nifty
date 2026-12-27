@@ -15,20 +15,20 @@
         <div class="settings-form">
             <div class="form-group">
                 <label>API Key</label>
-                <input type="password" id="a-apikey" placeholder="Angel One API Key">
+                <input type="password" id="a-apikey" autocomplete="new-password" placeholder="Leave blank to keep current API Key">
             </div>
             <div class="form-group">
                 <label>Client ID</label>
-                <input type="text" id="a-clientid" placeholder="Your Client ID (e.g. A12345)">
+                <input type="text" id="a-clientid" autocomplete="off" placeholder="Leave blank to keep current Client ID">
             </div>
             <div class="form-group">
                 <label>Password</label>
-                <input type="password" id="a-password" placeholder="Angel One login password">
+                <input type="password" id="a-password" autocomplete="new-password" placeholder="Leave blank to keep current password">
             </div>
             <div class="form-group">
                 <label>TOTP Secret</label>
-                <input type="password" id="a-totp" placeholder="Base32 TOTP secret (Google Authenticator)">
-                <small style="color:var(--text2);font-size:.75rem;">Angel One app → Profile → Enable TOTP → copy secret key</small>
+                <input type="password" id="a-totp" autocomplete="new-password" placeholder="Leave blank to keep current TOTP secret">
+                <small style="color:var(--text2);font-size:.75rem;">புதிய TOTP Secret மாற்ற வேண்டுமெனில் மட்டும் உள்ளிடவும். வெற்றிடமாக விட்டால் தற்போதைய மதிப்பு மாறாது.</small>
             </div>
         </div>
         <div style="display:flex;gap:.75rem;margin-top:1rem;flex-wrap:wrap;">
@@ -148,8 +148,8 @@ function saveAngelCreds() {
         angel_password:    $('#a-password').val().trim(),
         angel_totp_secret: $('#a-totp').val().trim()
     };
-    if (!payload.angel_api_key && !payload.angel_client_id) {
-        showAngelMsg('⚠ Credentials fill செய்யவும்', 'td-red'); return;
+    if (!Object.values(payload).some(Boolean)) {
+        showAngelMsg('⚠ மாற்ற வேண்டிய credential-ஐ உள்ளிடவும்', 'td-yellow'); return;
     }
     $.ajax({
         url: '/api/settings/angel',
@@ -157,35 +157,16 @@ function saveAngelCreds() {
         contentType: 'application/json',
         data: JSON.stringify(payload),
         success: function() {
-            showAngelMsg('✅ Saved — இப்போது Login click செய்யவும்', 'td-green');
+            $('#a-apikey,#a-clientid,#a-password,#a-totp').val('');
+            showAngelMsg('✅ பாதுகாப்பாக சேமிக்கப்பட்டது. புதிய credentials-ஐ பயன்படுத்த Login Now அழுத்தவும்.', 'td-green');
             setTimeout(loadAngelStatus, 500);
         },
         error: function(xhr) {
-            // .env write supported இல்லாவிட்டால் manual instruction காட்டு
             var msg = '';
             try { msg = JSON.parse(xhr.responseText).detail; } catch(e) {}
-            if (xhr.status === 501 || msg.includes('manual')) {
-                showAngelMsg('📋 .env file-ல் manually சேர்க்கவும் — கீழே copy செய்யவும்', 'td-yellow');
-                showEnvHint(payload);
-            } else {
-                showAngelMsg('⚠ ' + (msg || 'Save failed'), 'td-red');
-            }
+            showAngelMsg('⚠ ' + (msg || 'Save failed'), 'td-red');
         }
     });
-}
-
-function showEnvHint(p) {
-    var hint = '.env file-ல் இதை சேர்க்கவும்:\n\n'
-        + 'ANGEL_API_KEY=' + (p.angel_api_key || 'your_api_key') + '\n'
-        + 'ANGEL_CLIENT_ID=' + (p.angel_client_id || 'your_client_id') + '\n'
-        + 'ANGEL_PASSWORD=' + (p.angel_password || 'your_password') + '\n'
-        + 'ANGEL_TOTP_SECRET=' + (p.angel_totp_secret || 'your_totp_secret');
-    var pre = $('<pre>').css({
-        background:'rgba(255,255,255,.05)', padding:'1rem', borderRadius:'8px',
-        fontSize:'.78rem', color:'var(--text)', overflowX:'auto', marginTop:'.75rem',
-        userSelect:'all'
-    }).text(hint);
-    $('#angel-msg').after(pre);
 }
 
 function angelLogin() {
