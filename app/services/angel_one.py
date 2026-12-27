@@ -1048,7 +1048,7 @@ class AngelOneSession:
                 "available": bool(result), "commodities": result}
 
     async def get_mcx_futures_ltp(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
-        """Fetch Angel One MCX LTP with a short per-contract cache."""
+        """Fetch a verified MCX quote with one retry after successful session recovery."""
         info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
         if not info:
             return None
@@ -1058,36 +1058,54 @@ class AngelOneSession:
             if cached and time.time() - cached[0] < 15.0:
                 return dict(cached[1])
             await self.ensure_session()
-            await self._throttle(call_name=f"mcx_ltp:{info['tradingsymbol']}")
-            try:
-                body = await self._run_sdk_call(
-                    "ltpData", "MCX", info["tradingsymbol"], info["token"]
-                )
-            except Exception as exc:
-                category = self._classify_broker_error(exc)
+            failed_obj = self._obj
+            body = None
+
+            # Every attempt reserves the shared broker throttle. Only a
+            # successfully recovered AG8001/AG8002 session permits one retry.
+            for attempt in range(2):
+                await self._throttle(call_name=f"mcx_ltp:{info['tradingsymbol']}")
+                try:
+                    response = await self._run_sdk_call(
+                        "ltpData", "MCX", info["tradingsymbol"], info["token"]
+                    )
+                    failed = (
+                        response
+                        if isinstance(response, dict)
+                        and (response.get("status") is False or response.get("success") is False)
+                        else response
+                        if isinstance(response, str)
+                        else None
+                    )
+                except Exception as exc:
+                    response = None
+                    failed = exc
+
+                if failed is None:
+                    body = response
+                    break
+
+                category = self._classify_broker_error(failed)
+                if category == "rate_limit":
+                    self._record_rate_limit(f"mcx_ltp:{info['tradingsymbol']}")
+                recoverable = category in ("invalid_token", "token_expired")
+                if attempt == 0 and recoverable:
+                    if await self._recover_invalid_token(failed_obj=failed_obj):
+                        continue
+
+                error_code = "UNKNOWN"
+                if isinstance(failed, dict):
+                    raw_error_code = str(
+                        failed.get("errorcode") or failed.get("errorCode") or "UNKNOWN"
+                    )
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", raw_error_code):
+                        error_code = raw_error_code
                 logger.warning(
-                    "Angel One MCX LTP unavailable contract=%s category=%s error_type=%s",
-                    info["tradingsymbol"], category, type(exc).__name__,
+                    "Angel One MCX LTP unavailable contract=%s error_code=%s category=%s error_type=%s",
+                    info["tradingsymbol"], error_code, category, type(failed).__name__,
                 )
                 return None
 
-            if isinstance(body, dict) and (
-                body.get("status") is False or body.get("success") is False
-            ):
-                raw_error_code = str(
-                    body.get("errorcode") or body.get("errorCode") or "UNKNOWN"
-                )
-                error_code = (
-                    raw_error_code
-                    if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", raw_error_code)
-                    else "UNKNOWN"
-                )
-                logger.warning(
-                    "Angel One MCX LTP rejected contract=%s error_code=%s category=%s",
-                    info["tradingsymbol"], error_code,
-                    self._classify_broker_error(body),
-                )
-                return None
             if not isinstance(body, dict):
                 logger.warning(
                     "Angel One MCX LTP unexpected response contract=%s response_type=%s category=%s",
