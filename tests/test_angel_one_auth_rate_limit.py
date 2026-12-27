@@ -65,9 +65,9 @@ def test_smartapi_log_filter_redacts_credentials_and_preserves_error_code(monkey
     monkeypatch.setattr(angel_one_module.settings, "angel_totp_secret", "totp-seed-secret")
     message = (
         "Error AG8001 Headers: {'X-PrivateKey': 'private-key-secret', "
-        "'Authorization': 'Bearer jwt-secret'}, Request: "
+        "'Authorization': 'Bearer jwt-secret', 'api_key': 'api-key-secret'}, Request: "
         "{'clientcode': 'client-secret', 'password': 'password-secret', "
-        "'totp': '123456'}"
+        "'totp': '123456'}, seed=totp-seed-secret"
     )
     record = logging.LogRecord(
         name="logzero_default", level=logging.ERROR, pathname=__file__,
