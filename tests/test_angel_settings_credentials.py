@@ -33,8 +33,11 @@ async def test_settings_save_merges_blank_fields_and_never_writes_env(monkeypatc
     class Session:
         invalidated = False
 
-        async def invalidate_for_credential_change(self):
+        async def apply_credential_change(self, credentials, persist):
+            persist()
             self.invalidated = True
+            for field, value in credentials.items():
+                setattr(settings, field, value)
 
     feed = Feed()
     session = Session()
