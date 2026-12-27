@@ -249,3 +249,89 @@ def test_instrument_filter_retains_mcx_options_and_futures_only():
 
     assert {r["instrumenttype"] for r in mcx} == {"FUTCOM", "OPTFUT"}
     assert {r["token"] for r in mcx} == {"f1", "c1", "p1"}
+
+
+
+@pytest.mark.asyncio
+async def test_mcx_quote_recovers_expired_session_once_and_retries_through_shared_gate(monkeypatch):
+    session = AngelOneSession()
+    session._instruments = [
+        _row("GOLDPETAL", "GOLDPETAL31DEC26FUT", "578631", "MCX", "FUTCOM", "31DEC2026"),
+    ]
+    session._obj = object()
+
+    async def noop():
+        return None
+
+    throttle_calls = []
+    async def throttle_noop(**kwargs):
+        throttle_calls.append(kwargs["call_name"])
+
+    sdk_calls = []
+    async def sdk_call(*args):
+        sdk_calls.append(args)
+        if len(sdk_calls) == 1:
+            return {"status": False, "errorcode": "AG8002", "message": "Token Expired"}
+        return {"data": {"ltp": 12345.0}}
+
+    recovery_calls = []
+    async def recover(failed_obj=None):
+        recovery_calls.append(failed_obj)
+        return True
+
+    monkeypatch.setattr(session, "ensure_session", noop)
+    monkeypatch.setattr(session, "_ensure_instruments", noop)
+    monkeypatch.setattr(session, "_throttle", throttle_noop)
+    monkeypatch.setattr(session, "_run_sdk_call", sdk_call)
+    monkeypatch.setattr(session, "_recover_invalid_token", recover)
+
+    quote = await session.get_mcx_futures_ltp("GOLDPETAL")
+
+    assert quote["ltp"] == 12345.0
+    assert len(sdk_calls) == 2
+    assert len(recovery_calls) == 1
+    assert len(throttle_calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"status": False, "errorcode": "AG8003", "message": "Token missing"},
+        {"status": False, "errorcode": "AB2001", "message": "Internal Error"},
+        {"status": False, "message": "Access denied because of exceeding access rate"},
+        TimeoutError("provider timeout"),
+    ],
+)
+async def test_mcx_quote_does_not_retry_nonrecoverable_provider_errors(monkeypatch, failure):
+    session = AngelOneSession()
+    session._instruments = [
+        _row("GOLDPETAL", "GOLDPETAL31DEC26FUT", "578631", "MCX", "FUTCOM", "31DEC2026"),
+    ]
+
+    async def noop():
+        return None
+
+    calls = []
+    async def sdk_call(*args):
+        calls.append(args)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    recovery_calls = []
+    async def recover(failed_obj=None):
+        recovery_calls.append(failed_obj)
+        return True
+
+    monkeypatch.setattr(session, "ensure_session", noop)
+    monkeypatch.setattr(session, "_ensure_instruments", noop)
+    monkeypatch.setattr(session, "_throttle", lambda **kwargs: noop())
+    monkeypatch.setattr(session, "_run_sdk_call", sdk_call)
+    monkeypatch.setattr(session, "_recover_invalid_token", recover)
+
+    quote = await session.get_mcx_futures_ltp("GOLDPETAL")
+
+    assert quote is None
+    assert len(calls) == 1
+    assert recovery_calls == []
