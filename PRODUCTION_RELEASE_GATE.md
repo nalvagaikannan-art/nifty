@@ -2,13 +2,15 @@
 
 Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not deployment authorization.
 
-## Current V2 status — 2026-12-26
+## Current V2 status — 2026-12-27
 
 - Integration branch: `v2-institutional-upgrade`.
-- Current V2 HEAD at this review: `a719b2c370a1f21910cef1ae80986324107a9fa7` (PR #94 merge).
-- PRs #89–#92 remain merged into V2; PR #93, “Docs: update V2 release gate for PR #92”, and PR #94, “V2: Bind Calls fresh-entry permission to canonical option targets”, are also merged. PR #93 is documentation-only; PR #94 changes Calls fresh-entry authority validation and canonical option-target binding.
-- PR #92 merge-commit push run #669 passed for SHA `9a032c36e7874c2e5dad4f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** (historical evidence; no longer current HEAD). PR #94 exact PR-head CI run #677 passed for `cdabc7f66f64100fa3ca5df17712d56c5ac6b02a`: **1,092 passed, 0 failed, 1 warning**. The exact PR #94 merge-commit push CI run [#678](https://github.com/nalvagaikannan-art/nifty/actions/runs/51985827323) for current V2 HEAD `a719b2c370a1f21910cef1ae80986324107a9fa7` completed successfully: **1,092 passed, 0 failed, 1 warning** in 44.25 seconds; all workflow steps passed.
-- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is historical PR-head evidence only. Current V2 HEAD is covered by successful exact merge-commit push CI run #678 as recorded above.
+- Current V2 HEAD at this review: `adf29317aedcd9ef8f37fefc544490df45b00d88` (PR #97 squash merge).
+- PR #97, “V2: Secure Angel One credentials, redact SmartAPI logs and diagnose MCX quotes”, is merged. It adds encrypted local credential storage with separate key-file handling and restrictive permissions, authenticated Settings-page credential updates without writing `.env`, safe SmartAPI SDK log redaction, broker-error classification, and sanitized MCX quote diagnostics. Credential changes stop the read-only feed and require the user to explicitly log in again. No credentials were changed and no Production configuration was touched by the PR.
+- Exact PR #97 merge-commit push CI run [#52139303622](https://github.com/nalvagaikannan-art/nifty/actions/runs/52139303622) passed on this exact HEAD: **1,106 passed, 0 failed, 1 warning** in 50.14 seconds; all workflow steps passed. The pytest warning is the google-api-core Python 3.11 support FutureWarning. Non-blocking Node.js deprecation notices were also emitted by the workflow.
+- PR #96 remains open and must not be treated as integrated. It overlaps PR #97 in `app/services/angel_one.py` and the Angel One/MCX test files, but its diff contains a distinct bounded MCX quote retry after successful invalid/expired-session recovery. PR #97 deliberately did not add this retry. PR #96's branch is based on an earlier V2 ancestor and diverges from current HEAD; audit and preserve its unique behavior before deciding whether to rebase, supersede, or close it. Do not merge or close it without separate approval.
+- PRs #89–#95 remain merged into V2; PR #93 and #95 are documentation-only release-gate reconciliations. PR #94 binds Calls fresh-entry permission to canonical option targets.
+- PR #97 CI is the current exact-HEAD evidence; earlier PR/merge CI results below are historical evidence and do not replace it.
 - PR states and commit references in the historical sections below are point-in-time audit records; use the current GitHub PR list and branch HEAD for present status.
 - This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
 
