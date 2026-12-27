@@ -36,6 +36,54 @@ from app.utils.helpers import days_to_expiry
 logger = logging.getLogger(__name__)
 
 
+class _SmartApiSecretRedactionFilter(logging.Filter):
+    """Redact credentials from SmartAPI's verbose log messages."""
+
+    _FIELD_VALUE_RE = re.compile(
+        r"(?i)(['\"]?(?:x-privatekey|authorization|password|totp|clientcode|"
+        r"client_id|jwtToken|refreshToken|feedToken|api_key|apikey|"
+        r"access_token|refresh_token|feed_token)['\"]?\s*[:=]\s*)"
+        r"(\"[^\"]*\"|'[^']*'|[^,}\]\s]+)"
+    )
+    _BEARER_RE = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+=*")
+
+    @classmethod
+    def _redact(cls, message: str) -> str:
+        message = cls._FIELD_VALUE_RE.sub(r"\1[REDACTED]", message)
+        return cls._BEARER_RE.sub(r"\1[REDACTED]", message)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            # A malformed SDK log must not fall back to emitting raw args.
+            record.msg = "[REDACTED: SmartAPI log formatting failed]"
+            record.args = ()
+            return True
+
+        message = self._redact(message)
+        for secret_name in (
+            "angel_api_key", "angel_password", "angel_totp_secret",
+        ):
+            secret = getattr(settings, secret_name, None)
+            if isinstance(secret, str) and secret:
+                message = message.replace(secret, "[REDACTED]")
+        record.msg = message
+        record.args = ()
+        return True
+
+
+def _install_smartapi_log_redaction() -> None:
+    """Install an idempotent filter on the SDK's logzero logger and handlers."""
+    sdk_logger = logging.getLogger("logzero_default")
+    if getattr(sdk_logger, "_nifty_secret_redaction_installed", False):
+        return
+    redaction_filter = _SmartApiSecretRedactionFilter()
+    sdk_logger.addFilter(redaction_filter)
+    for handler in sdk_logger.handlers:
+        handler.addFilter(redaction_filter)
+    sdk_logger._nifty_secret_redaction_installed = True
+
 def _optional_quote_float(quote: Dict, *keys: str) -> Optional[float]:
     """Return a broker quote value without converting missing/invalid data to zero."""
     if not isinstance(quote, dict):
@@ -464,6 +512,7 @@ class AngelOneSession:
 
         try:
             from SmartApi import SmartConnect
+            _install_smartapi_log_redaction()
         except ImportError:
             raise AngelOneError(
                 "smartapi-python package இல்லை. "
@@ -537,6 +586,22 @@ class AngelOneSession:
                 self._feed_token = None
                 self._obj = None
             return {"status": "logged_out"}
+
+    async def apply_credential_change(self, credentials, persist) -> None:
+        """Persist and atomically apply Settings credentials under the login lock.
+
+        Does not send a broker logout request using credentials being replaced.
+        """
+        async with self._lock:
+            persist()
+            self._invalidate_session_locked()
+            for field in (
+                "angel_api_key",
+                "angel_client_id",
+                "angel_password",
+                "angel_totp_secret",
+            ):
+                setattr(settings, field, credentials[field])
 
     async def ensure_session(self):
         """Not logged in-ஆனால் auto-login செய்யும்."""
@@ -632,17 +697,29 @@ class AngelOneSession:
     }
 
     @staticmethod
+    def _classify_broker_error(value) -> str:
+        """Classify broker failures without logging untrusted response text."""
+        text = str(value).lower()
+        if any(marker in text for marker in ("ab1021", "too many requests", "rate limit", "access rate", "exceeding access rate")):
+            return "rate_limit"
+        if "ag8001" in text or "invalid token" in text:
+            return "invalid_token"
+        if "ag8002" in text or "token expired" in text or "token has expired" in text:
+            return "token_expired"
+        if "ag8003" in text or "token missing" in text:
+            return "token_missing"
+        if "ab2001" in text or "internal error" in text:
+            return "provider_internal_error"
+        if "timeout" in text or "timed out" in text:
+            return "timeout"
+        if any(marker in text for marker in ("connection reset", "connection refused", "network is unreachable")):
+            return "network_error"
+        return "unknown"
+
+    @staticmethod
     def _is_rate_limit_error(value) -> bool:
         """Recognize Angel One rate-limit errors across SDK and JSON paths."""
-        text = str(value).lower()
-        return any(marker in text for marker in (
-            "ab1021",
-            "too many requests",
-            "rate limit",
-            "access rate",
-            "exceeding access rate",
-            "access denied because of exceeding access rate",
-        ))
+        return AngelOneSession._classify_broker_error(value) == "rate_limit"
 
     def _record_rate_limit(self, call_name: str) -> None:
         """Apply a shared cooldown so concurrent requests respect broker limits."""
@@ -987,11 +1064,45 @@ class AngelOneSession:
                     "ltpData", "MCX", info["tradingsymbol"], info["token"]
                 )
             except Exception as exc:
-                logger.warning("Angel One MCX LTP unavailable for %s: %s", info["tradingsymbol"], exc)
+                category = self._classify_broker_error(exc)
+                logger.warning(
+                    "Angel One MCX LTP unavailable contract=%s category=%s error_type=%s",
+                    info["tradingsymbol"], category, type(exc).__name__,
+                )
                 return None
-            data = body.get("data") if isinstance(body, dict) else None
+
+            if isinstance(body, dict) and (
+                body.get("status") is False or body.get("success") is False
+            ):
+                raw_error_code = str(
+                    body.get("errorcode") or body.get("errorCode") or "UNKNOWN"
+                )
+                error_code = (
+                    raw_error_code
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", raw_error_code)
+                    else "UNKNOWN"
+                )
+                logger.warning(
+                    "Angel One MCX LTP rejected contract=%s error_code=%s category=%s",
+                    info["tradingsymbol"], error_code,
+                    self._classify_broker_error(body),
+                )
+                return None
+            if not isinstance(body, dict):
+                logger.warning(
+                    "Angel One MCX LTP unexpected response contract=%s response_type=%s category=%s",
+                    info["tradingsymbol"], type(body).__name__,
+                    self._classify_broker_error(body),
+                )
+                return None
+
+            data = body.get("data")
             ltp = safe_float(data.get("ltp")) if isinstance(data, dict) else 0.0
             if ltp <= 0:
+                logger.warning(
+                    "Angel One MCX LTP missing/invalid price contract=%s data_type=%s",
+                    info["tradingsymbol"], type(data).__name__,
+                )
                 return None
             result = {
                 **info, "ltp": ltp, "source": "angel_one_mcx_ltp",

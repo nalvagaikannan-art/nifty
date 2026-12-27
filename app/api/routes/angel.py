@@ -49,6 +49,15 @@ async def login():
     """Angel One-ல் login செய்யும். TOTP automatic-ஆக generate ஆகும்."""
     try:
         result = await angel_session.login()
+        # Settings changes stop the previous account's socket. Recreate the
+        # read-only feed after the user explicitly logs in with new credentials.
+        try:
+            await angel_live_feed.start()
+        except Exception as feed_exc:
+            logger.warning(
+                "Angel login succeeded but live-feed startup failed (%s)",
+                type(feed_exc).__name__,
+            )
         return result
     except AngelOneAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))

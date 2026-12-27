@@ -54,3 +54,32 @@ async def test_login_and_logout_route_every_auth_sdk_call_through_shared_gate(mo
         ("throttle", "terminateSession"),
         ("sdk", "terminateSession"),
     ]
+
+
+
+def test_smartapi_log_filter_redacts_credentials_and_preserves_error_code(monkeypatch):
+    import logging
+
+    monkeypatch.setattr(angel_one_module.settings, "angel_api_key", "api-key-secret")
+    monkeypatch.setattr(angel_one_module.settings, "angel_password", "password-secret")
+    monkeypatch.setattr(angel_one_module.settings, "angel_totp_secret", "totp-seed-secret")
+    message = (
+        "Error AG8001 Headers: {'X-PrivateKey': 'private-key-secret', "
+        "'Authorization': 'Bearer jwt-secret', 'api_key': 'api-key-secret'}, Request: "
+        "{'clientcode': 'client-secret', 'password': 'password-secret', "
+        "'totp': '123456'}, seed=totp-seed-secret"
+    )
+    record = logging.LogRecord(
+        name="logzero_default", level=logging.ERROR, pathname=__file__,
+        lineno=1, msg=message, args=(), exc_info=None,
+    )
+
+    assert angel_one_module._SmartApiSecretRedactionFilter().filter(record)
+    rendered = record.getMessage()
+    for secret in (
+        "private-key-secret", "jwt-secret", "client-secret",
+        "password-secret", "123456", "api-key-secret", "totp-seed-secret",
+    ):
+        assert secret not in rendered
+    assert "AG8001" in rendered
+    assert "[REDACTED]" in rendered
