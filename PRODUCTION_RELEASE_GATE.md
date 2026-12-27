@@ -5,10 +5,10 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 ## Current V2 status — 2026-12-26
 
 - Integration branch: `v2-institutional-upgrade`.
-- Current V2 HEAD at this review: `9a032c36e7874c2e5dad4a2f2e1b7925aa89b244` (PR #92 merge).
-- PR #89, “Fail closed on missing or mismatched Calls entry authority”, PR #90, “CI: test V2 pushes and refresh production release gate”, PR #91, “Docs: reconcile V2 release gate with exact-SHA CI”, and PR #92, “V2: Integrate option-chain freshness and trace gate diagnostics”, are merged into V2.
-- PR #90 added the `v2-institutional-upgrade` push trigger to the NIFTY-PRO QA workflow. The earlier exact merge-commit push run #659 passed for PR #90 SHA `b66ed4db822ccd7a5c026215c4b4158b62223c1b` (historical evidence). After PR #92 merged, exact merge-commit push run [#669](https://github.com/nalvagaikannan-art/nifty/actions/runs/51982569396) completed successfully for current V2 HEAD `9a032c36e7874c2e5dad4a2f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** in 50.34 seconds; the Python test suite job and all workflow steps passed.
-- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is historical PR-head evidence only. The exact current V2 HEAD is independently covered by successful merge-commit push CI run #669.
+- Current V2 HEAD at this review: `a719b2c370a1f21910cef1ae80986324107a9fa7` (PR #94 merge).
+- PRs #89–#92 remain merged into V2; PR #93, “Docs: update V2 release gate for PR #92”, and PR #94, “V2: Bind Calls fresh-entry permission to canonical option targets”, are also merged. PR #93 is documentation-only; PR #94 changes Calls fresh-entry authority validation and canonical option-target binding.
+- PR #92 merge-commit push run #669 passed for SHA `9a032c36e7874c2e5dad4f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** (historical evidence; no longer current HEAD). PR #94 exact PR-head CI run #677 passed for `cdabc7f66f64100fa3ca5df17712d56c5ac6b02a`: **1,092 passed, 0 failed, 1 warning**. The exact PR #94 merge-commit push CI run [#678](https://github.com/nalvagaikannan-art/nifty/actions/runs/51985827323) for current V2 HEAD `a719b2c370a1f21910cef1ae80986324107a9fa7` completed successfully: **1,092 passed, 0 failed, 1 warning** in 44.25 seconds; all workflow steps passed.
+- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is historical PR-head evidence only. Current V2 HEAD is covered by successful exact merge-commit push CI run #678 as recorded above.
 - PR states and commit references in the historical sections below are point-in-time audit records; use the current GitHub PR list and branch HEAD for present status.
 - This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
 
