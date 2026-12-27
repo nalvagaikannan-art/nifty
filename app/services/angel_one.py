@@ -36,6 +36,42 @@ from app.utils.helpers import days_to_expiry
 logger = logging.getLogger(__name__)
 
 
+class _SmartApiLogRedactionFilter(logging.Filter):
+    """Redact credentials from SmartAPI's dedicated logzero logger."""
+
+    _secret_fields = re.compile(
+        r"""(?i)(['"]?(?:x-privatekey|api[_-]?key|authorization|password|passwd|totp|otp|refresh[_-]?token|jwt[_-]?token|feed[_-]?token|access[_-]?token|clientcode)['"]?\s*[:=]\s*['"]?)([^'" ,}\]]+)"""
+    )
+    _bearer = re.compile(
+        r"""(?i)(authorization['"]?\s*[:=]\s*['"]?Bearer\s+)[A-Za-z0-9._~+/=-]+"""
+    )
+
+    @classmethod
+    def _redact(cls, value):
+        if not isinstance(value, str):
+            return value
+        value = cls._bearer.sub(r"\1[REDACTED]", value)
+        return cls._secret_fields.sub(r"\1[REDACTED]", value)
+
+    def filter(self, record):
+        try:
+            rendered = record.getMessage()
+        except Exception:
+            rendered = str(record.msg)
+        record.msg = self._redact(rendered)
+        record.args = ()
+        if getattr(record, "exc_text", None):
+            record.exc_text = self._redact(record.exc_text)
+        return True
+
+
+def _install_smartapi_log_redaction() -> None:
+    """Install the redaction filter once on the SDK's confirmed logzero logger."""
+    sdk_logger = logging.getLogger("logzero_default")
+    if not any(isinstance(item, _SmartApiLogRedactionFilter) for item in sdk_logger.filters):
+        sdk_logger.addFilter(_SmartApiLogRedactionFilter())
+
+
 def _optional_quote_float(quote: Dict, *keys: str) -> Optional[float]:
     """Return a broker quote value without converting missing/invalid data to zero."""
     if not isinstance(quote, dict):
@@ -464,6 +500,7 @@ class AngelOneSession:
 
         try:
             from SmartApi import SmartConnect
+            _install_smartapi_log_redaction()
         except ImportError:
             raise AngelOneError(
                 "smartapi-python package இல்லை. "
@@ -552,13 +589,50 @@ class AngelOneSession:
         self._obj = None
 
     @staticmethod
-    def _is_invalid_token(value) -> bool:
-        """Return True for Angel One broker-side invalid-token responses."""
+    def _broker_error_code(value) -> str:
+        """Extract a known Angel One error code without retaining raw payloads."""
+        if isinstance(value, dict):
+            parts = [
+                value.get("errorcode"),
+                value.get("error_code"),
+                value.get("code"),
+                value.get("message"),
+                value.get("description"),
+            ]
+            text = " ".join(str(part) for part in parts if part is not None)
+        else:
+            text = str(value)
+        match = re.search(r"\\b(?:AG|AB)\\d{4}\\b", text, re.IGNORECASE)
+        return match.group(0).upper() if match else ""
+
+    @staticmethod
+    def _broker_error_reason(value) -> str:
+        """Classify provider failures without logging their potentially sensitive text."""
+        code = AngelOneSession._broker_error_code(value)
         text = str(value).lower()
-        return (
-            "ag8001" in text
-            or "invalid token" in text
-        )
+        if AngelOneSession._is_rate_limit_error(value):
+            return "rate_limit"
+        if code == "AG8001" or "invalid token" in text:
+            return "invalid_token"
+        if code == "AG8002" or "token expired" in text:
+            return "token_expired"
+        if code == "AG8003" or "token missing" in text:
+            return "token_missing"
+        if code == "AB2001":
+            return "provider_internal_error"
+        if isinstance(value, (TimeoutError, httpx.TimeoutException)) or any(
+            marker in text for marker in ("timeout", "timed out", "readtimeout", "connecttimeout")
+        ):
+            return "timeout"
+        if isinstance(value, dict) and value.get("status") is False:
+            return "provider_error"
+        return "unknown"
+
+    @staticmethod
+    def _is_invalid_token(value) -> bool:
+        """Return True for invalid or expired Angel One session tokens."""
+        reason = AngelOneSession._broker_error_reason(value)
+        return reason in ("invalid_token", "token_expired")
 
     async def _recover_invalid_token(self, failed_obj=None) -> bool:
         """
@@ -971,7 +1045,7 @@ class AngelOneSession:
                 "available": bool(result), "commodities": result}
 
     async def get_mcx_futures_ltp(self, commodity: str = "GOLDPETAL", tradingsymbol: Optional[str] = None) -> Optional[Dict]:
-        """Fetch Angel One MCX LTP with a short per-contract cache."""
+        """Fetch a verified MCX contract quote with bounded session recovery."""
         info = await self._resolve_mcx_futures_token(commodity, tradingsymbol=tradingsymbol)
         if not info:
             return None
@@ -981,17 +1055,55 @@ class AngelOneSession:
             if cached and time.time() - cached[0] < 15.0:
                 return dict(cached[1])
             await self.ensure_session()
-            await self._throttle(call_name=f"mcx_ltp:{info['tradingsymbol']}")
-            try:
-                body = await self._run_sdk_call(
+
+            async def _request_quote():
+                await self._throttle(call_name=f"mcx_ltp:{info['tradingsymbol']}")
+                return await self._run_sdk_call(
                     "ltpData", "MCX", info["tradingsymbol"], info["token"]
                 )
-            except Exception as exc:
-                logger.warning("Angel One MCX LTP unavailable for %s: %s", info["tradingsymbol"], exc)
+
+            failed_obj = self._obj
+            body = None
+            for attempt in range(2):
+                try:
+                    response = await _request_quote()
+                    failure = (
+                        response
+                        if isinstance(response, str)
+                        or (isinstance(response, dict) and response.get("status") is False)
+                        else None
+                    )
+                except Exception as exc:
+                    response = None
+                    failure = exc
+
+                if failure is None:
+                    body = response
+                    break
+
+                reason = self._broker_error_reason(failure)
+                error_code = self._broker_error_code(failure)
+                if reason == "rate_limit":
+                    self._record_rate_limit(f"mcx_ltp:{info['tradingsymbol']}")
+                if reason in ("invalid_token", "token_expired") and attempt == 0:
+                    if await self._recover_invalid_token(failed_obj=failed_obj):
+                        continue
+                logger.warning(
+                    "Angel One MCX LTP unavailable for %s reason=%s code=%s error_type=%s",
+                    info["tradingsymbol"],
+                    reason,
+                    error_code or "none",
+                    type(failure).__name__,
+                )
                 return None
+
             data = body.get("data") if isinstance(body, dict) else None
             ltp = safe_float(data.get("ltp")) if isinstance(data, dict) else 0.0
             if ltp <= 0:
+                logger.warning(
+                    "Angel One MCX LTP response unusable for %s reason=invalid_quote_payload",
+                    info["tradingsymbol"],
+                )
                 return None
             result = {
                 **info, "ltp": ltp, "source": "angel_one_mcx_ltp",
