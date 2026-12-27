@@ -587,6 +587,15 @@ class AngelOneSession:
                 self._obj = None
             return {"status": "logged_out"}
 
+    async def invalidate_for_credential_change(self) -> None:
+        """Clear the in-memory broker session after Settings changes credentials.
+
+        Does not make a broker logout request with credentials that may have
+        just been replaced. The next explicit login uses the new settings.
+        """
+        async with self._lock:
+            self._invalidate_session_locked()
+
     async def ensure_session(self):
         """Not logged in-ஆனால் auto-login செய்யும்."""
         if not self.is_logged_in:
