@@ -1058,9 +1058,14 @@ class AngelOneSession:
             if isinstance(body, dict) and (
                 body.get("status") is False or body.get("success") is False
             ):
-                error_code = str(
+                raw_error_code = str(
                     body.get("errorcode") or body.get("errorCode") or "UNKNOWN"
-                )[:40]
+                )
+                error_code = (
+                    raw_error_code
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", raw_error_code)
+                    else "UNKNOWN"
+                )
                 logger.warning(
                     "Angel One MCX LTP rejected contract=%s error_code=%s category=%s",
                     info["tradingsymbol"], error_code,
