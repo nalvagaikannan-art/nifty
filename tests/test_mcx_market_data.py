@@ -293,3 +293,35 @@ async def test_mcx_quote_logs_safe_provider_error_code_without_raw_message(monke
     assert "error_code=AB2001" in caplog.text
     assert "category=provider_internal_error" in caplog.text
     assert "sensitive-provider-detail" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_mcx_quote_does_not_log_untrusted_provider_error_code(monkeypatch, caplog):
+    session = AngelOneSession()
+    session._instruments = [
+        _row("GOLDPETAL", "GOLDPETAL31DEC26FUT", "578631", "MCX", "FUTCOM", "31DEC2026"),
+    ]
+
+    async def noop():
+        return None
+
+    async def throttle_noop(**kwargs):
+        return None
+
+    async def sdk_call(*args):
+        return {
+            "status": False,
+            "errorcode": "AB2001 secret-provider-value",
+            "message": "Internal Error",
+        }
+
+    monkeypatch.setattr(session, "ensure_session", noop)
+    monkeypatch.setattr(session, "_ensure_instruments", noop)
+    monkeypatch.setattr(session, "_throttle", throttle_noop)
+    monkeypatch.setattr(session, "_run_sdk_call", sdk_call)
+
+    with caplog.at_level("WARNING", logger="app.services.angel_one"):
+        assert await session.get_mcx_futures_ltp("GOLDPETAL") is None
+
+    assert "error_code=UNKNOWN" in caplog.text
+    assert "secret-provider-value" not in caplog.text
