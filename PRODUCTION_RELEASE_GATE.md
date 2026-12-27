@@ -2,16 +2,18 @@
 
 Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not deployment authorization.
 
-## Current V2 status — 2026-12-26
+## Current V2 status — 2026-12-27
 
 - Integration branch: `v2-institutional-upgrade`.
-- Current V2 HEAD at this review: `a719b2c370a1f21910cef1ae80986324107a9fa7` (PR #94 merge).
-- PRs #89–#92 remain merged into V2; PR #93, “Docs: update V2 release gate for PR #92”, and PR #94, “V2: Bind Calls fresh-entry permission to canonical option targets”, are also merged. PR #93 is documentation-only; PR #94 changes Calls fresh-entry authority validation and canonical option-target binding.
-- PR #92 merge-commit push run #669 passed for SHA `9a032c36e7874c2e5dad4f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** (historical evidence; no longer current HEAD). PR #94 exact PR-head CI run #677 passed for `cdabc7f66f64100fa3ca5df17712d56c5ac6b02a`: **1,092 passed, 0 failed, 1 warning**. The exact PR #94 merge-commit push CI run [#678](https://github.com/nalvagaikannan-art/nifty/actions/runs/51985827323) for current V2 HEAD `a719b2c370a1f21910cef1ae80986324107a9fa7` completed successfully: **1,092 passed, 0 failed, 1 warning** in 44.25 seconds; all workflow steps passed.
-- PR #89 CI run #657 passed on PR head `b9f08d4af8496ceaec9f89b1306331660650cc4c`; that is historical PR-head evidence only. Current V2 HEAD is covered by successful exact merge-commit push CI run #678 as recorded above.
+- Current V2 HEAD at this review: `ded109e489cde9fce43a98f2db279b2d81d950df` (PR #99 squash merge).
+- PRs #89–#97 remain merged into V2. PR #97 adds encrypted local Angel One credential storage, authenticated Settings updates without writing `.env`, SmartAPI SDK log redaction, broker-error classification, and safe MCX quote diagnostics. No credentials were changed by the PR.
+- PR #99, “V2: Add bounded MCX retry after Angel One session recovery”, is merged. It ports only the unique retry behavior from legacy PR #96 and reuses PR #97's classifier/redaction. For AG8001/AG8002, it retries the exact verified MCX quote once only after successful session recovery; every attempt uses the shared throttle. It does not retry AG8003, AB2001, rate limits, timeouts, network errors, or failed recovery. The 15-second cache and read-only MCX behavior remain.
+- Exact PR #99 head CI run [#705](https://github.com/nalvagaikannan-art/nifty/actions/runs/52140541455) passed on tested SHA `d991e8c232ca4a465c4273ce616e8732afb0c7d7`: **1,116 passed, 0 failed, 1 warning** in 53.96 seconds; all workflow steps passed. The warning is the google-api-core Python 3.11 support FutureWarning. Node.js deprecation notices were also emitted. This is exact PR-head CI evidence; a separate push CI run for squash merge SHA `ded109e489cde9fce43a98f2db279b2d81d950df` was not returned at this review.
+- Legacy PR #96 remains open and Draft, not merged. Its distinct bounded retry feature is now integrated through PR #99; its overlapping SmartAPI redaction/error-classification work is already covered by PR #97. PR #96 must not be merged as-is because it is based on an older V2 ancestor and overlaps merged code. Do not close PR #96 without separate user approval.
+- PR #98 remains open and unmerged; it is a documentation reconciliation based on the pre-PR #99 HEAD. This update is prepared on a new branch from current V2 HEAD so the release-gate snapshot is not stale. Do not merge or close PR #98 without separate approval.
+- PR #92 exact merge-commit push CI run #669 passed for SHA `9a032c36e7874c2e5dad4f2e1b7925aa89b244`: **1,082 passed, 0 failed, 1 warning** (historical evidence). PR #94 exact PR-head CI run #677 passed for `cdabc7f66f64100fa3ca5df17712d56c5ac6b02a`: **1,092 passed, 0 failed, 1 warning**. The PR #94 merge push run #678 also passed for SHA `a719b2c370a1f21910cef1ae80986324107a9fa7`; both are historical evidence, not current HEAD.
 - PR states and commit references in the historical sections below are point-in-time audit records; use the current GitHub PR list and branch HEAD for present status.
 - This document's older snapshots below are retained as historical evidence; they are not current runtime or release authorization.
-
 ### Production runtime identity — latest recorded context, not a live host check
 
 - OCI production service: `nifty.service`, port **8001**.
@@ -23,7 +25,7 @@ Status: **NOT APPROVED FOR DEPLOYMENT**. This file is a release checklist, not d
 
 ### Current release gates
 
-1. **Exact-SHA CI: PASS.** NIFTY-PRO QA workflow run [#669](https://github.com/nalvagaikannan-art/nifty/actions/runs/51982569396) completed successfully on exact V2 HEAD `9a032c36e7874c2e5dad4a2f2e1b7925aa89b244` (push event; Python test suite: 1,082 passed, 0 failed, 1 warning; all workflow steps passed).
+1. **Exact PR-head CI: PASS; merge-commit CI pending.** NIFTY-PRO QA workflow run [#705](https://github.com/nalvagaikannan-art/nifty/actions/runs/52140541455) passed on PR #99 tested SHA `d991e8c232ca4a465c4273ce616e8732afb0c7d7` (Python test suite: 1,116 passed, 0 failed, 1 warning; all workflow steps passed). The squash merge SHA is `ded109e489cde9fce43a98f2db279b2d81d950df`; a separate push CI run for that merge SHA was not available at this review.
 2. **Production identity and code freeze:** pending a fresh, read-only OCI inspection and immutable identification of the currently running code and approved candidate SHA.
 3. **Four-index live-provider validation:** NIFTY, BANKNIFTY, FINNIFTY, and SENSEX must each pass real-provider checks for instrument mapping, expiry, lot size, spot, option chain, quote freshness, and WebSocket timestamp. Historical fixture/code audits do not satisfy this.
 4. **MCX/BSE scope:** MCX remains analysis-only; OPTFUT is a read-only quote probe, not a full options engine. BSE individual-stock F&O remains outside the validated release scope.
