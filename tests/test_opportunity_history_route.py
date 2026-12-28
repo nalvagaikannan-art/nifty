@@ -33,7 +33,7 @@ async def test_opportunities_endpoint_returns_read_only_history_and_forwards_fil
             "/api/accuracy/opportunities",
             params={
                 "days": 30, "exchange": "NSE", "segment": "FNO",
-                "symbol": "NIFTY", "risk_status": "DENIED", "limit": 25,
+                "symbol": "NIFTY", "index_only": "true", "risk_status": "DENIED", "limit": 25,
             },
         )
 
@@ -42,5 +42,5 @@ async def test_opportunities_endpoint_returns_read_only_history_and_forwards_fil
     assert "not orders" in response.json()["note"]
     assert calls == [{
         "days": 30, "exchange": "NSE", "segment": "FNO",
-        "symbol": "NIFTY", "risk_status": "DENIED", "limit": 25,
+        "symbol": "NIFTY", "index_only": True, "risk_status": "DENIED", "limit": 25,
     }]
