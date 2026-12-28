@@ -82,9 +82,24 @@ def test_builder_reuses_snapshot_ai_result_and_lifecycle_state(monkeypatch):
 
     monkeypatch.setattr(analysis, "get_ai_analysis", forbidden)
     monkeypatch.setattr(analysis, "load_signal_state", forbidden)
+    captured_opportunities = []
+
+    async def capture_opportunity(**payload):
+        captured_opportunities.append(payload)
+        return {"id": len(captured_opportunities), "duplicate": False}
+
+    async def fake_entry_risk(**kwargs):
+        return {
+            "risk_assessment": {},
+            "entry_risk_authority": {"status": "UNASSESSED", "reasons": []},
+            "risk_approved": False,
+        }
+
     monkeypatch.setattr(
         strategy, "resolve_final_strategy_action", fake_final_action
     )
+    monkeypatch.setattr(strategy, "record_opportunity", capture_opportunity)
+    monkeypatch.setattr(strategy, "assess_entry_risk_authority", fake_entry_risk)
 
     result = asyncio.run(
         analysis.build_ai_analysis(
@@ -101,3 +116,14 @@ def test_builder_reuses_snapshot_ai_result_and_lifecycle_state(monkeypatch):
     assert result["signal_lifecycle"] == "WAIT"
     assert result["signal_action"] == "WAIT"
     assert result["recommended_option"] is None
+
+    # One capture-only strategy cycle must persist every research candidate,
+    # including WAIT, before returning its capture-only result. These are
+    # observations only; no order or paper trade is created.
+    assert [row["opportunity_action"] for row in captured_opportunities] == [
+        "BUY CE", "BUY PE", "SELL CE", "SELL PE", "WAIT"
+    ]
+    assert [row["direction"] for row in captured_opportunities] == [
+        "CALL", "PUT", "CALL", "PUT", "NONE"
+    ]
+    assert captured_opportunities[-1]["risk_status"] == "NOT_APPLICABLE"
