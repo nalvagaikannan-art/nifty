@@ -8,6 +8,7 @@ def test_all_index_selector_opens_the_single_four_index_detail_board():
     assert 'id="lt-all-index-select"' in DASHBOARD
     assert 'onclick="ltShowAllIndexView()"' in DASHBOARD
     assert 'id="lt-all-index-board"' in DASHBOARD
+    assert "ALL INDEX OVERVIEW" in DASHBOARD
     assert "function ltShowAllIndexView()" in DASHBOARD
     assert "scrollIntoView({behavior:'smooth', block:'start'})" in DASHBOARD
 

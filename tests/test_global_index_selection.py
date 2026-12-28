@@ -7,10 +7,16 @@ INDEX_TEMPLATES = (
 )
 
 
-def test_index_pages_restore_and_persist_the_shared_index():
+def test_index_pages_restore_shared_index_except_page_local_call_tracker():
     for name in INDEX_TEMPLATES:
+        if name == "call-tracker.html":
+            continue
         content = Path("app/templates", name).read_text(encoding="utf-8")
         assert "NiftyIndexContext" in content, name
+
+    call_tracker = Path("app/templates/call-tracker.html").read_text(encoding="utf-8")
+    assert "const initialIndex = 'ALL';" in call_tracker
+    assert "NiftyIndexContext" not in call_tracker
 
     base = Path("app/templates/base.html").read_text(encoding="utf-8")
     assert 'src="/static/js/index-context.js"' in base
@@ -26,10 +32,12 @@ def test_shared_index_context_defaults_to_nifty_and_persists_four_indices():
         assert symbol in helper
 
 
-def test_call_tracker_no_longer_defaults_to_all_symbols():
+def test_call_tracker_defaults_to_all_symbols_without_global_index_sync():
     template = Path("app/templates/call-tracker.html").read_text(encoding="utf-8")
-    assert 'option value="ALL">All 4 symbols' not in template
-    assert "NiftyIndexContext.get()" in template
+    assert '<option value="ALL">ALL INDEX</option>' in template
+    assert "const initialIndex = 'ALL';" in template
+    assert "NiftyIndexContext" not in template
+    assert "if ($symbol.val() !== 'ALL') params.set('symbol', $symbol.val());" in template
 
 
 def test_calls_api_filters_selected_symbol_before_applying_result_limit():
@@ -38,8 +46,12 @@ def test_calls_api_filters_selected_symbol_before_applying_result_limit():
     assert "statement = statement.where(OpportunityLedger.symbol == selected_symbol)" in route
 
 
-def test_accuracy_daily_report_uses_only_the_selected_global_index():
+def test_accuracy_defaults_to_four_index_report_with_separate_single_index_mode():
     template = Path("app/templates/accuracy.html").read_text(encoding="utf-8")
-    assert "const symbol = currentSymbol;" in template
-    assert "best.symbol === currentSymbol" in template
+    assert 'id="accuracy-all-mode"' in template
+    assert 'id="accuracy-single-mode"' in template
+    report_loader = template.split("function loadDailyClosingReport() {", 1)[1]
+    report_loader = report_loader.split("\n}\n\n$(document).ready", 1)[0]
+    assert "const symbol = currentSymbol;" not in report_loader
+    assert "const rows = Array.isArray(comparison.symbols) ? comparison.symbols : [];" in template
     assert "loadDailyClosingReport();" in template
