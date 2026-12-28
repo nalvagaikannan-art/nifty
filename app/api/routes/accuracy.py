@@ -333,6 +333,7 @@ async def opportunity_history(
     exchange: str = Query(None, max_length=16),
     segment: str = Query(None, max_length=24),
     symbol: str = Query(None, max_length=80),
+    index_only: bool = Query(False, description="Restrict results to NIFTY, BANKNIFTY, FINNIFTY, and SENSEX"),
     risk_status: str = Query(None, max_length=32),
     limit: int = Query(200, ge=1, le=500),
 ):
@@ -342,7 +343,7 @@ async def opportunity_history(
     try:
         return await list_opportunities(
             days=days, exchange=exchange, segment=segment,
-            symbol=symbol, risk_status=risk_status, limit=limit,
+            symbol=symbol, index_only=index_only, risk_status=risk_status, limit=limit,
         )
     except Exception:
         logger.exception("Opportunity history query failed")

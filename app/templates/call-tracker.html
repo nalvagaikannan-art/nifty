@@ -335,6 +335,7 @@
     if ($opExchange.val() !== 'ALL') params.set('exchange',$opExchange.val());
     if ($opSegment.val() !== 'ALL') params.set('segment',$opSegment.val());
     if ($symbol.val() !== 'ALL') params.set('symbol', $symbol.val());
+    else params.set('index_only', 'true');
     if ($opRisk.val() !== 'ALL') params.set('risk_status',$opRisk.val());
     $.getJSON('/api/accuracy/opportunities?' + params.toString())
       .done(function(data){

@@ -129,12 +129,14 @@ async def record_opportunity(**payload):
 
 
 async def list_opportunities(*, days=15, exchange=None, segment=None, symbol=None,
-                             risk_status=None, limit=200):
+                             index_only=False, risk_status=None, limit=200):
     """Read-only, newest-first opportunity history; separate from paper outcomes."""
     from datetime import timedelta
     from sqlalchemy import and_
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=int(days))
     filters = [OpportunityLedger.timestamp >= cutoff]
+    if index_only:
+        filters.append(OpportunityLedger.symbol.in_(("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")))
     for column, value in (
         (OpportunityLedger.exchange, exchange),
         (OpportunityLedger.segment, segment),
