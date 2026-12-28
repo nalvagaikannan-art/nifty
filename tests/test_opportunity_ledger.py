@@ -127,6 +127,8 @@ async def test_all_index_opportunity_scope_excludes_stock_and_mcx(opportunity_se
     for key, symbol, exchange, segment in (
         ("idx:nifty", "NIFTY", "NSE", "INDEX_OPTIONS"),
         ("idx:bank", "BANKNIFTY", "NSE", "INDEX_OPTIONS"),
+        ("idx:fin", "FINNIFTY", "NSE", "INDEX_OPTIONS"),
+        ("idx:sensex", "SENSEX", "BSE", "INDEX_OPTIONS"),
         ("stock:reliance", "RELIANCE", "NSE", "STOCK_OPTIONS"),
         ("mcx:crude", "CRUDEOIL", "MCX", "COMMODITY_FUTURES"),
     ):
@@ -134,5 +136,5 @@ async def test_all_index_opportunity_scope_excludes_stock_and_mcx(opportunity_se
             event_key=key, exchange=exchange, segment=segment, symbol=symbol, **common
         )
     result = await opportunity_ledger.list_opportunities(days=90, index_only=True, limit=20)
-    assert {row["symbol"] for row in result["opportunities"]} == {"NIFTY", "BANKNIFTY"}
-    assert result["count"] == 2
+    assert {row["symbol"] for row in result["opportunities"]} == {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
+    assert result["count"] == 4
