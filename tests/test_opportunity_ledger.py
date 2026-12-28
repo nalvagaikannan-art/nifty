@@ -119,3 +119,20 @@ async def test_opportunity_history_includes_denied_and_filters_exchange(opportun
     assert mcx_rows["count"] == 1
     assert mcx_rows["opportunities"][0]["symbol"] == "CRUDEOIL"
     assert "not orders" in mcx_rows["note"]
+
+
+@pytest.mark.asyncio
+async def test_all_index_opportunity_scope_excludes_stock_and_mcx(opportunity_session):
+    common = dict(instrument_type="OPTIONS", direction="BULLISH", opportunity_action="BUY CE", quality_score=70)
+    for key, symbol, exchange, segment in (
+        ("idx:nifty", "NIFTY", "NSE", "INDEX_OPTIONS"),
+        ("idx:bank", "BANKNIFTY", "NSE", "INDEX_OPTIONS"),
+        ("stock:reliance", "RELIANCE", "NSE", "STOCK_OPTIONS"),
+        ("mcx:crude", "CRUDEOIL", "MCX", "COMMODITY_FUTURES"),
+    ):
+        await opportunity_ledger.record_opportunity(
+            event_key=key, exchange=exchange, segment=segment, symbol=symbol, **common
+        )
+    result = await opportunity_ledger.list_opportunities(days=90, index_only=True, limit=20)
+    assert {row["symbol"] for row in result["opportunities"]} == {"NIFTY", "BANKNIFTY"}
+    assert result["count"] == 2
