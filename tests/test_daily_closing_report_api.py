@@ -62,6 +62,61 @@ async def test_latest_daily_closing_report_handles_empty_database(monkeypatch):
     assert len(result["all_index_comparison"]["symbols"]) == 4
 
 
+@pytest.mark.asyncio
+async def test_latest_daily_closing_report_withholds_future_and_invalid_accuracy(monkeypatch):
+    outcomes = [
+        {
+            "action": action,
+            "status": "graded",
+            "premium_net_grade": "correct",
+        }
+        for action in ("BUY CE", "BUY PE")
+        for _ in range(5)
+    ]
+
+    for report_date in ("2099-12-31", "not-a-date"):
+        payload = {
+            "report_date_ist": report_date,
+            "symbols": {
+                symbol: {
+                    "status": "ok",
+                    "ledger_performance": {
+                        "fresh_entry_performance": {
+                            "contract_episode_results": outcomes,
+                        },
+                    },
+                }
+                for symbol in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+            },
+        }
+        row = SimpleNamespace(
+            report_date_ist=report_date,
+            created_at=None,
+            payload=payload,
+        )
+
+        class Result:
+            def scalar_one_or_none(self):
+                return row
+
+        class Session:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def execute(self, statement):
+                return Result()
+
+        monkeypatch.setattr(accuracy, "AsyncSessionLocal", Session)
+        result = await accuracy.latest_daily_closing_report()
+        comparison = result["all_index_comparison"]
+
+        assert comparison["report_age"] in {"future_dated", "date_unavailable"}
+        for symbol_row in comparison["symbols"]:
+            assert symbol_row["actions"]["BUY CE"]["accuracy_pct"] is None
+            assert symbol_row["actions"]["BUY PE"]["accuracy_pct"] is None
+
+
 def test_accuracy_page_contains_daily_report_panel_and_loader():
     from pathlib import Path
     template = Path("app/templates/accuracy.html").read_text(encoding="utf-8")

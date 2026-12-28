@@ -254,3 +254,72 @@ def test_accuracy_all_index_comparison_refresh_uses_one_report_request():
             assert all("/daily-closing-report/latest" in url for url in requests)
         finally:
             browser.close()
+
+
+def test_accuracy_fno_symbols_retry_is_success_gated_and_deduplicated():
+    source = TEMPLATE.read_text(encoding="utf-8")
+    script_match = re.search(r"<script>\s*(.*?)\s*</script>", source, re.S)
+    assert script_match
+    script = script_match.group(1)
+    marker = "function loadFnoAccuracySymbols() {"
+    assert marker in script
+    loader = script.split(marker, 1)[1].split("\n}\n\n", 1)[0]
+    loader = (
+        "let fnoAccuracySymbolsLoaded = false;\n"
+        "let fnoAccuracySymbolsLoading = false;\n"
+        + marker + loader + "\n}"
+    )
+
+    html = """<!doctype html><html><body>
+      <select id="symbol-select">
+        <option value="NIFTY">NIFTY</option>
+      </select>
+    </body></html>"""
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        try:
+            page.set_content(html)
+            page.add_script_tag(path=str(JQUERY))
+            page.evaluate("""() => {
+                window.__fnoSymbolRequests = [];
+                $.getJSON = function(url) {
+                    const deferred = $.Deferred();
+                    window.__fnoSymbolRequests.push({url, deferred});
+                    return deferred.promise();
+                };
+            }""")
+            page.add_script_tag(content=loader)
+
+            page.evaluate("loadFnoAccuracySymbols(); loadFnoAccuracySymbols();")
+            assert page.evaluate("window.__fnoSymbolRequests.length") == 1
+
+            page.evaluate("""() => {
+                window.__fnoSymbolRequests[0].deferred.reject({status: 500});
+            }""")
+            page.wait_for_timeout(20)
+
+            page.evaluate("loadFnoAccuracySymbols(); loadFnoAccuracySymbols();")
+            assert page.evaluate("window.__fnoSymbolRequests.length") == 2
+
+            page.evaluate("""() => {
+                window.__fnoSymbolRequests[1].deferred.resolve({
+                    stocks_available: true,
+                    stocks: ["RELIANCE", "SBIN"]
+                });
+            }""")
+            page.wait_for_function(
+                "() => document.querySelectorAll('#symbol-select optgroup option').length === 2"
+            )
+
+            page.evaluate("loadFnoAccuracySymbols();")
+            assert page.evaluate("window.__fnoSymbolRequests.length") == 2
+            assert page.locator(
+                "#symbol-select optgroup[data-fno-stocks='1'] option[value='RELIANCE']"
+            ).count() == 1
+            assert page.locator(
+                "#symbol-select optgroup[data-fno-stocks='1'] option[value='SBIN']"
+            ).count() == 1
+        finally:
+            browser.close()

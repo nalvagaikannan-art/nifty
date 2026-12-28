@@ -378,18 +378,23 @@ let currentDays = 15;
 let accuracyLoadGeneration = 0;
 let accuracyView = 'all';
 let fnoAccuracySymbolsLoaded = false;
+let fnoAccuracySymbolsLoading = false;
 
 function loadFnoAccuracySymbols() {
-    if (fnoAccuracySymbolsLoaded) return;
-    fnoAccuracySymbolsLoaded = true;
+    if (fnoAccuracySymbolsLoaded || fnoAccuracySymbolsLoading) return;
+    fnoAccuracySymbolsLoading = true;
     $.getJSON('/api/market/symbols').done(function(universe) {
-        const stocks = (universe && universe.stocks_available && Array.isArray(universe.stocks))
-            ? universe.stocks : [];
+        const stocks = universe && Array.isArray(universe.stocks) ? universe.stocks : [];
         const select = $('#symbol-select');
         let group = select.find('optgroup[data-fno-stocks="1"]');
         if (!group.length) group = $('<optgroup label="NSE F&O Stocks" data-fno-stocks="1"></optgroup>').appendTo(select);
         group.empty();
         stocks.forEach(function(sym) { $('<option>').val(sym).text(sym).appendTo(group); });
+        fnoAccuracySymbolsLoaded = true;
+    }).fail(function() {
+        fnoAccuracySymbolsLoaded = false;
+    }).always(function() {
+        fnoAccuracySymbolsLoading = false;
     });
 }
 

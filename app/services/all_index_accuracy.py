@@ -87,6 +87,8 @@ def build_all_index_accuracy_comparison(
     else:
         report_age = "same_day_historical"
 
+    withhold_accuracy = report_age in {"future_dated", "date_unavailable"}
+
     rows = []
     for symbol in INDEX_SYMBOLS:
         item = symbols.get(symbol)
@@ -97,6 +99,24 @@ def build_all_index_accuracy_comparison(
         has_outcomes = isinstance(outcomes, list)
         coverage = (item or {}).get("data_coverage")
         market_rows = coverage.get("market_data_rows") if isinstance(coverage, dict) else None
+        actions = {}
+        for action in BUY_ACTIONS:
+            summary = _action_summary(outcomes, action) if has_outcomes else {
+                "correct": None,
+                "wrong": None,
+                "flat": None,
+                "pending": None,
+                "session_unavailable": None,
+                "no_data": None,
+                "invalid": None,
+                "sample_count": None,
+                "accuracy_pct": None,
+                "minimum_samples": MIN_RELIABLE_SAMPLES,
+                "reliability": "unavailable",
+            }
+            if withhold_accuracy:
+                summary["accuracy_pct"] = None
+            actions[action] = summary
 
         rows.append({
             "symbol": symbol,
@@ -109,22 +129,7 @@ def build_all_index_accuracy_comparison(
                     else "unavailable"
                 )
             ),
-            "actions": {
-                action: _action_summary(outcomes, action) if has_outcomes else {
-                    "correct": None,
-                    "wrong": None,
-                    "flat": None,
-                    "pending": None,
-                    "session_unavailable": None,
-                    "no_data": None,
-                    "invalid": None,
-                    "sample_count": None,
-                    "accuracy_pct": None,
-                    "minimum_samples": MIN_RELIABLE_SAMPLES,
-                    "reliability": "unavailable",
-                }
-                for action in BUY_ACTIONS
-            },
+            "actions": actions,
         })
 
     return {

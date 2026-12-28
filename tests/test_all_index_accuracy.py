@@ -109,14 +109,31 @@ def test_missing_report_does_not_turn_missing_values_into_zero():
 
 
 def test_future_or_invalid_report_dates_are_never_current():
+    outcomes = [
+        _outcome(action, "graded", "correct")
+        for action in ("BUY CE", "BUY PE")
+        for _ in range(5)
+    ]
+    report = {
+        "report_date_ist": "2026-12-29",
+        "symbols": {
+            symbol: _item(outcomes)
+            for symbol in INDEX_SYMBOLS
+        },
+    }
     future = build_all_index_accuracy_comparison(
-        {"report_date_ist": "2026-12-29", "symbols": {}},
+        report,
         today_ist="2026-12-28",
     )
     invalid = build_all_index_accuracy_comparison(
-        {"report_date_ist": "not-a-date", "symbols": {}},
+        {**report, "report_date_ist": "not-a-date"},
         today_ist="2026-12-28",
     )
 
     assert future["report_age"] == "future_dated"
     assert invalid["report_age"] == "date_unavailable"
+    for comparison in (future, invalid):
+        for row in comparison["symbols"]:
+            for action in ("BUY CE", "BUY PE"):
+                summary = row["actions"][action]
+                assert summary["accuracy_pct"] is None
