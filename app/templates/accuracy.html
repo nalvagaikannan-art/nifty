@@ -384,7 +384,8 @@ function loadFnoAccuracySymbols() {
     if (fnoAccuracySymbolsLoaded || fnoAccuracySymbolsLoading) return;
     fnoAccuracySymbolsLoading = true;
     $.getJSON('/api/market/symbols').done(function(universe) {
-        const stocks = universe && Array.isArray(universe.stocks) ? universe.stocks : [];
+        const stocks = (universe && universe.stocks_available && Array.isArray(universe.stocks))
+            ? universe.stocks : [];
         const select = $('#symbol-select');
         let group = select.find('optgroup[data-fno-stocks="1"]');
         if (!group.length) group = $('<optgroup label="NSE F&O Stocks" data-fno-stocks="1"></optgroup>').appendTo(select);
