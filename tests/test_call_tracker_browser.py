@@ -15,7 +15,13 @@ HTML = """
 <html>
 <head><base href="http://call-tracker.test/"></head>
 <body>
-<select id="ct-symbol"><option value="ALL">All</option></select>
+<select id="ct-symbol">
+  <option value="ALL">All</option>
+  <option value="NIFTY">NIFTY</option>
+  <option value="BANKNIFTY">BANKNIFTY</option>
+  <option value="FINNIFTY">FINNIFTY</option>
+  <option value="SENSEX">SENSEX</option>
+</select>
 <select id="ct-days"><option value="15">15</option></select>
 <select id="ct-filter">
   <option value="ALL">All records</option>
@@ -110,6 +116,7 @@ def browser_page():
 
 def _load(page, script, calls, opportunities=None):
     opportunities = opportunities or []
+    api_requests = []
 
     def mock_api(route):
         if route.request.url.split("?")[0].endswith("/call-tracker"):
@@ -139,6 +146,11 @@ def _load(page, script, calls, opportunities=None):
         )
 
     page.route("**/api/accuracy/**", mock_api)
+    page.on(
+        "request",
+        lambda request: api_requests.append(request.url)
+        if "/api/accuracy/" in request.url else None,
+    )
     page.route(
         "http://call-tracker.test/",
         lambda route: route.fulfill(
@@ -159,6 +171,7 @@ def _load(page, script, calls, opportunities=None):
             "expected => document.querySelector('#opportunity-rows').rows.length === expected",
             arg=len(opportunities),
         )
+    return api_requests
 
 
 def _counter(page, element):
@@ -277,3 +290,39 @@ def test_call_tracker_intro_requires_v2_entry_risk_authority():
     assert "Version 1 பதிவுகள் legacy" in template
     assert "NOT ASSESSED" in template
     assert "அது அனுமதி அல்ல" in template
+
+
+def test_call_tracker_defaults_to_all_and_does_not_follow_dashboard_index(browser_page):
+    page, script = browser_page
+    requests = _load(page, script, CALLS)
+
+    page.wait_for_timeout(50)
+    initial_requests = list(requests)
+    assert len(initial_requests) == 2
+    tracker_url = next(url for url in initial_requests if "/call-tracker?" in url)
+    opportunities_url = next(url for url in initial_requests if "/opportunities?" in url)
+    assert "symbol=ALL" in tracker_url
+    assert "symbol=" not in opportunities_url
+    assert page.locator("#ct-symbol").input_value() == "ALL"
+
+    page.evaluate(
+        "window.dispatchEvent(new StorageEvent('storage', "
+        "{key:'niftySelectedIndex', newValue:'SENSEX'}))"
+    )
+    assert page.locator("#ct-symbol").input_value() == "ALL"
+    assert requests == initial_requests
+
+
+def test_call_tracker_explicit_symbol_filter_applies_to_both_feeds(browser_page):
+    page, script = browser_page
+    requests = _load(page, script, CALLS)
+
+    page.locator("#ct-symbol").select_option("SENSEX")
+    page.wait_for_timeout(50)
+
+    tracker_requests = [url for url in requests if "/call-tracker?" in url]
+    opportunity_requests = [url for url in requests if "/opportunities?" in url]
+    assert len(tracker_requests) == 2
+    assert len(opportunity_requests) == 2
+    assert "symbol=SENSEX" in tracker_requests[-1]
+    assert "symbol=SENSEX" in opportunity_requests[-1]

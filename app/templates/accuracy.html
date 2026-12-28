@@ -4,19 +4,23 @@
 {% block content %}
 <div class="options-page">
     <div class="options-header">
-        <h2> Prediction Accuracy</h2>
+        <h2>ALL INDEX · Prediction Accuracy</h2>
         <div style="display:flex;gap:0.75rem;align-items:center;">
-            <select id="symbol-select">
+            <button type="button" id="accuracy-all-mode" aria-pressed="true">ALL INDEX</button>
+            <button type="button" id="accuracy-single-mode" aria-pressed="false">Single-index deep dive</button>
+            <div id="accuracy-single-controls" hidden style="display:flex;gap:0.75rem;align-items:center;">
+            <select id="symbol-select" aria-label="Deep-dive index">
                 <option value="NIFTY">NIFTY</option>
                 <option value="BANKNIFTY">BANKNIFTY</option>
                 <option value="FINNIFTY">FINNIFTY</option>
                 <option value="SENSEX">SENSEX</option>
             </select>
-            <select id="days-select">
+            <select id="days-select" aria-label="Deep-dive lookback">
                 <option value="7">7 நாட்கள்</option>
                 <option value="15" selected>15 நாட்கள்</option>
                 <option value="30">30 நாட்கள்</option>
             </select>
+            </div>
         </div>
     </div>
 
@@ -55,12 +59,14 @@
 
 
     <section class="card glass acc-block" id="daily-closing-report" style="margin:1rem 0;">
-        <h3>📘 Daily Closing Report — Paper Observation</h3>
-        <div class="sub">NSE session முடிந்த பின் சேமிக்கப்படும் அறிக்கை. இது live CALL அல்ல; broker order எதுவும் செய்யாது.</div>
+        <h3>📘 ALL INDEX · Historical Accuracy Comparison</h3>
+        <div class="sub">Latest saved Daily Closing Report only. Report date and data basis are shown; historical outcomes are not current signals. Broker order எதுவும் செய்யாது.</div>
         <div id="daily-closing-report-status" style="margin-top:.6rem;">Latest report loading...</div>
-        <div id="daily-closing-report-content" style="display:none;margin-top:.75rem;"></div>
+        <button type="button" id="accuracy-all-refresh" style="margin:.6rem 0;">Refresh comparison</button>
+        <div id="daily-closing-report-content" style="display:none;margin-top:.75rem;overflow-x:auto;"></div>
     </section>
 
+    <div id="accuracy-single-index-view" hidden>
     <div id="signal-status" class="card glass" style="margin-bottom:1rem;">Loading signal accuracy...</div>
 
     <div class="card glass acc-block" id="persistence-block">
@@ -302,6 +308,7 @@
     </div>
     <div id="indicator-status" class="card glass" style="margin-top:1rem;">Loading indicator accuracy...</div>
     <div id="indicator-coverage" class="sub" style="margin-top:.5rem;"></div>
+    </div>
 </div>
 
 <style>
@@ -369,8 +376,12 @@
 let currentSymbol = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 let currentDays = 15;
 let accuracyLoadGeneration = 0;
+let accuracyView = 'all';
+let fnoAccuracySymbolsLoaded = false;
 
 function loadFnoAccuracySymbols() {
+    if (fnoAccuracySymbolsLoaded) return;
+    fnoAccuracySymbolsLoaded = true;
     $.getJSON('/api/market/symbols').done(function(universe) {
         const stocks = (universe && universe.stocks_available && Array.isArray(universe.stocks))
             ? universe.stocks : [];
@@ -391,51 +402,84 @@ function loadDailyClosingReport() {
 
     return $.getJSON('/api/accuracy/daily-closing-report/latest')
         .done(function(response) {
-            if (!response || response.status !== 'available' || !response.report) {
+            if (!response || !response.all_index_comparison) {
                 status.text((response && response.message) || 'No saved daily closing report is available yet.');
                 return;
             }
 
-            const report = response.report;
-            status.text('Report date (IST): ' + (response.report_date_ist || report.report_date_ist || '—') +
-                ' · Generated: ' + (report.generated_at_ist || '—'));
+            const comparison = response.all_index_comparison;
+            const reportDate = comparison.report_date_ist || 'date unavailable';
+            const generatedAt = comparison.generated_at_ist || 'time unavailable';
+            const basis = comparison.data_basis || {};
+            const basisText = [
+                basis.session_study_days == null ? null : 'Session Study ' + basis.session_study_days + 'd',
+                basis.ledger_performance_days == null ? null : 'Ledger ' + basis.ledger_performance_days + 'd',
+                basis.ledger_horizon_minutes == null ? null : basis.ledger_horizon_minutes + 'm horizon'
+            ].filter(Boolean).join(' · ') || 'Data basis unavailable';
+            const ageText = {
+                older: 'OLDER REPORT · historical only',
+                same_day_historical: 'SAME-DAY REPORT · historical only, not current',
+                future_dated: 'FUTURE-DATED REPORT · values withheld',
+                date_unavailable: 'REPORT DATE UNAVAILABLE · not current',
+                unavailable: 'REPORT UNAVAILABLE'
+            }[comparison.report_age] || 'HISTORICAL REPORT · not a current recommendation';
+            status.text(response.status === 'available'
+                ? 'Report date (IST): ' + reportDate + ' · Generated: ' + generatedAt +
+                    ' · ' + ageText + ' · Basis: ' + basisText
+                : ((response.message || 'No saved daily closing report is available yet.') +
+                    ' · ' + ageText + ' · Basis: ' + basisText));
 
-            const symbols = report.symbols || {};
-            const symbol = currentSymbol;
-            const item = symbols[symbol] || {};
-            const coverage = item.data_coverage || {};
-            const fresh = (item.ledger_performance || {}).fresh_entry_performance || {};
-            const outcomes = [
-                'approved ' + Number(fresh.ledger_rows_fresh_entry_allowed || 0),
-                'denied ' + Number(fresh.ledger_rows_fresh_entry_denied || 0),
-                'HOLD ' + Number(fresh.ledger_rows_hold_existing_direction || 0)
-            ].join(' · ');
             const table = $('<table>').addClass('acc-table');
             const head = $('<tr>').append(
-                $('<th>').text('Selected index'),
+                $('<th>').text('Index'),
                 $('<th>').text('Data status'),
                 $('<th>').text('Session rows'),
-                $('<th>').text('Ledger outcomes')
+                $('<th>').text('CALL BUY · net accuracy'),
+                $('<th>').text('PUT BUY · net accuracy')
             );
             table.append($('<thead>').append(head));
-            table.append($('<tbody>').append($('<tr>').append(
-                $('<td>').text(symbol),
-                $('<td>').text(item.status || 'not available'),
-                $('<td>').text(String(coverage.market_data_rows == null ? 0 : coverage.market_data_rows)),
-                $('<td>').text(outcomes)
-            )));
+            const body = $('<tbody>');
+            const rows = Array.isArray(comparison.symbols) ? comparison.symbols : [];
+            rows.forEach(function(item) {
+                function showCount(value) {
+                    return value == null ? '—' : String(value);
+                }
+                function actionText(action) {
+                    if (comparison.report_age === 'future_dated' ||
+                        comparison.report_age === 'date_unavailable') return 'Unavailable';
+                    if (!action || action.reliability === 'unavailable' ||
+                        action.sample_count == null) return 'Unavailable';
+                    const rate = action.accuracy_pct == null
+                        ? 'Insufficient data'
+                        : action.accuracy_pct.toFixed(1) + '%';
+                    return rate + ' · n=' + action.sample_count +
+                        ' · flat ' + showCount(action.flat) +
+                        ' · pending ' + showCount(action.pending) +
+                        ' · session unavailable ' + showCount(action.session_unavailable) +
+                        ' · no data ' + showCount(action.no_data);
+                }
+                const actions = item.actions || {};
+                const coverage = item.market_data_rows == null
+                    ? '—'
+                    : String(item.market_data_rows);
+                $('<tr>').append(
+                    $('<td>').text(item.symbol || '—'),
+                    $('<td>').text(item.status || 'unavailable'),
+                    $('<td>').text(coverage),
+                    $('<td>').text(actionText(actions['BUY CE'])),
+                    $('<td>').text(actionText(actions['BUY PE']))
+                ).appendTo(body);
+            });
+            table.append(body);
             content.append(table);
 
-            const best = (report.historical_best_call || {}).best;
             const bestPanel = $('<div>').addClass('sub').css('margin-top', '.75rem');
-            if (best && best.symbol === currentSymbol) {
-                bestPanel.text('Historical best paper outcome: ' + best.symbol + ' ' + best.action +
-                    ' · net accuracy ' + best.net_accuracy_pct + '% · matured samples ' + best.sample_count + '. ' +
-                    'Historical matured outcomes only; not a current recommendation.');
-            } else {
-                bestPanel.text('Historical best paper outcome: insufficient matured samples. ' +
-                    'Historical matured outcomes only; not a current recommendation.');
-            }
+            bestPanel.text(
+                'Only matured V2 risk-approved BUY CE/BUY PE episodes count toward net accuracy. ' +
+                'At least ' + comparison.minimum_samples_per_symbol_action +
+                ' correct/wrong episodes are required; flat, pending, session-unavailable and no-data counts stay separate. ' +
+                'No pooled index denominator is used. Historical paper outcomes only; not a current recommendation.'
+            );
             content.append(bestPanel).show();
         })
         .fail(function(xhr) {
@@ -447,13 +491,38 @@ function loadDailyClosingReport() {
 
 $(document).ready(function() {
     $('#symbol-select').val(currentSymbol);
-    loadFnoAccuracySymbols();
-    loadAll();
+    $('#accuracy-single-index-view').prop('hidden', true);
+    $('#accuracy-single-controls').prop('hidden', true);
     if(window.NiftyIndexContext) window.NiftyIndexContext.onStorage(function(sym){
-        currentSymbol = sym; $('#symbol-select').val(sym); loadAll(); loadDailyClosingReport();
+        currentSymbol = sym;
+        $('#symbol-select').val(sym);
+        if (accuracyView === 'single') loadAll();
     });
     loadDailyClosingReport();
-    $('#symbol-select').on('change', function() { currentSymbol = $(this).val(); if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSymbol); loadAll(); loadDailyClosingReport(); });
+    $('#accuracy-all-mode').on('click', function() {
+        if (accuracyView !== 'all') accuracyLoadGeneration += 1;
+        accuracyView = 'all';
+        $('#accuracy-all-mode').attr('aria-pressed', 'true');
+        $('#accuracy-single-mode').attr('aria-pressed', 'false');
+        $('#accuracy-single-controls, #accuracy-single-index-view').prop('hidden', true);
+        $('#daily-closing-report').prop('hidden', false);
+        loadDailyClosingReport();
+    });
+    $('#accuracy-single-mode').on('click', function() {
+        accuracyView = 'single';
+        $('#accuracy-all-mode').attr('aria-pressed', 'false');
+        $('#accuracy-single-mode').attr('aria-pressed', 'true');
+        $('#accuracy-single-controls, #accuracy-single-index-view').prop('hidden', false);
+        $('#daily-closing-report').prop('hidden', true);
+        loadFnoAccuracySymbols();
+        loadAll();
+    });
+    $('#accuracy-all-refresh').on('click', loadDailyClosingReport);
+    $('#symbol-select').on('change', function() {
+        currentSymbol = $(this).val();
+        if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSymbol);
+        if (accuracyView === 'single') loadAll();
+    });
     $('#days-select').on('change', function() { currentDays = parseInt($(this).val(), 10); loadAll(); });
 });
 

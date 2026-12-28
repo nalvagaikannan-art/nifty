@@ -32,6 +32,11 @@ async def test_latest_daily_closing_report_returns_saved_payload(monkeypatch):
     assert result["report_date_ist"] == "2026-12-22"
     assert result["report"] == payload
     assert result["execution"] == "read_only_observation; no broker orders"
+    assert result["all_index_comparison"]["report_date_ist"] == "2026-12-22"
+    assert result["all_index_comparison"]["status"] == "available"
+    assert [
+        row["symbol"] for row in result["all_index_comparison"]["symbols"]
+    ] == ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"]
 
 
 @pytest.mark.asyncio
@@ -53,6 +58,8 @@ async def test_latest_daily_closing_report_handles_empty_database(monkeypatch):
 
     assert result["status"] == "not_available"
     assert "No daily closing report" in result["message"]
+    assert result["all_index_comparison"]["status"] == "not_available"
+    assert len(result["all_index_comparison"]["symbols"]) == 4
 
 
 def test_accuracy_page_contains_daily_report_panel_and_loader():
@@ -61,4 +68,7 @@ def test_accuracy_page_contains_daily_report_panel_and_loader():
     assert 'id="daily-closing-report"' in template
     assert "loadDailyClosingReport()" in template
     assert "/api/accuracy/daily-closing-report/latest" in template
-    assert "Historical matured outcomes only; not a current recommendation." in template
+    assert "Historical paper outcomes only; not a current recommendation." in template
+    assert 'id="accuracy-all-mode"' in template
+    assert 'id="accuracy-single-mode"' in template
+    assert 'id="accuracy-all-refresh"' in template

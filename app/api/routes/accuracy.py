@@ -28,6 +28,7 @@ from app.services.error_log import record_error, recent_errors
 from app.services.ledger_performance import compute_ledger_performance
 from app.services.session_study import compute_session_study
 from app.services.adaptive_learning import compute_shadow_learning_report
+from app.services.all_index_accuracy import build_all_index_accuracy_comparison
 from app.schemas import (
     AccuracyIndicatorsResponse,
     AccuracySignalsResponse,
@@ -359,12 +360,20 @@ async def latest_daily_closing_report():
                 .limit(1)
             )).scalar_one_or_none()
         if row is None:
-            return {"status": "not_available", "message": "No daily closing report has been saved yet."}
+            return {
+                "status": "not_available",
+                "message": "No daily closing report has been saved yet.",
+                "all_index_comparison": build_all_index_accuracy_comparison(None),
+            }
         return {
             "status": "available",
             "report_date_ist": row.report_date_ist,
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "report": row.payload,
+            "all_index_comparison": build_all_index_accuracy_comparison(
+                row.payload,
+                report_date_ist=row.report_date_ist,
+            ),
             "execution": "read_only_observation; no broker orders",
         }
     except Exception:
