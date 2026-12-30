@@ -250,7 +250,10 @@ async def calls_snapshot(
                 and _valid_price_levels(
                     evidence.get("price_levels"), row.opportunity_action
                 )
-                and row.lifecycle == "CONFIRMED"
+                and row.lifecycle == (
+                    "CONFIRMED_CALL" if row.opportunity_action == "BUY CE"
+                    else "CONFIRMED_PUT"
+                )
                 and row.risk_status == "APPROVED"
                 and 0 <= age_delta_seconds <= 300
                 and data_quality.get("market_open") is True
