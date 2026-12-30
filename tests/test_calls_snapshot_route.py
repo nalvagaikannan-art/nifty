@@ -97,7 +97,7 @@ def make_row(**overrides):
                 "t1": 180, "t2": 210, "t3": 240, "rr": 2.0,
                 "lot_size": 65,
             },
-"price_levels": price_levels,
+            "price_levels": price_levels,
         },
         "invalidation": {},
     }
