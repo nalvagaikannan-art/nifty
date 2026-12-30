@@ -1351,7 +1351,7 @@
 //        /api/dashboard/snapshot/{sym} (spot+metrics)
 // ═══════════════════════════════════════════════════
 
-var ltSym = 'NIFTY';
+var ltSym = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 var ltLoading = false;
 var ltLastData = null;
 var ltLastAI = null;   // BUG FIX: /api/analysis/ai response, kept around so
@@ -1637,6 +1637,7 @@ function ltSetSym(btn, sym){
   document.querySelectorAll('.lt-sym-btn').forEach(function(b){ b.classList.remove('active'); });
   btn.classList.add('active');
   ltSym = sym;
+  if(window.NiftyIndexContext) window.NiftyIndexContext.set(sym);
   document.getElementById('lt-sym-name').textContent = sym === 'NIFTY' ? 'NIFTY 50' : sym;
   // SYMBOL_SWITCH_QUEUE_FIX: if a refresh is already running, its old
   // response must not remain visible after the selected symbol changes.
@@ -3130,6 +3131,21 @@ function ltFastSpotRefresh(){
   });
 }
 
+(function(){
+  var ctx = window.NiftyIndexContext;
+  if(!ctx) return;
+  function syncDashboardSymbol(sym, refresh){
+    ltSym = sym;
+    document.querySelectorAll('.lt-sym-btn[data-sym]').forEach(function(btn){
+      btn.classList.toggle('active', btn.dataset.sym === sym);
+    });
+    var label = document.getElementById('lt-sym-name');
+    if(label) label.textContent = sym === 'NIFTY' ? 'NIFTY 50' : sym;
+    if(refresh) ltRefresh();
+  }
+  syncDashboardSymbol(ctx.get(), false);
+  ctx.onStorage(function(sym){ syncDashboardSymbol(sym, true); });
+})();
 ltFastSpotRefresh();
 ltFastSpotInterval = setInterval(ltFastSpotRefresh, 1000);
 

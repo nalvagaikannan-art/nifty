@@ -304,12 +304,24 @@
 </style>
 
 <script>
-let currentSymbol = 'NIFTY';
+let currentSymbol = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 let currentDays = 15;
 
 $(document).ready(function() {
+    $('#symbol-select').val(currentSymbol);
     loadAll();
-    $('#symbol-select').on('change', function() { currentSymbol = $(this).val(); loadAll(); });
+    $('#symbol-select').on('change', function() {
+        currentSymbol = $(this).val();
+        if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSymbol);
+        loadAll();
+    });
+    if(window.NiftyIndexContext){
+        window.NiftyIndexContext.onStorage(function(sym){
+            currentSymbol = sym;
+            $('#symbol-select').val(sym);
+            loadAll();
+        });
+    }
     $('#days-select').on('change', function() { currentDays = parseInt($(this).val(), 10); loadAll(); });
 });
 

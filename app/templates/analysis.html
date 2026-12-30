@@ -452,7 +452,7 @@ $(function() {
     .css({marginTop:'1rem', marginBottom:0, padding:'1rem 0 0',
           border:0, borderTop:'1px solid var(--border)'});
 
-var curSym   = 'NIFTY';
+var curSym   = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
 var apiCache = {};
 var analysisLoadSeq = 0;
 
@@ -1881,11 +1881,27 @@ function renderDataQuality(dq){
   },0);
 
 
+var indexContext = window.NiftyIndexContext;
+if(indexContext){
+  $('.sym-tab[data-sym]').each(function(){
+    $(this).toggleClass('active', $(this).data('sym') === curSym);
+  });
+  indexContext.onStorage(function(sym){
+    curSym = sym;
+    $('.sym-tab[data-sym]').removeClass('active')
+      .filter(function(){ return $(this).data('sym') === sym; }).addClass('active');
+    curExpiry = '';
+    $('#expiry-select').hide().val('');
+    $('#expiry-resolved-label').text('');
+    loadAll(curSym,true,'');
+  });
+}
 var t=null;
 $('#refresh-btn').on('click',function(){ clearTimeout(t); t=setTimeout(function(){loadAll(curSym,true,curExpiry);},300); });
 $('.sym-tab').on('click',function(){
   $('.sym-tab').removeClass('active'); $(this).addClass('active');
   curSym=$(this).data('sym');
+  if(window.NiftyIndexContext) window.NiftyIndexContext.set(curSym);
   curExpiry='';               // different symbol → different expiry calendar, back to nearest
   $('#expiry-select').hide().val('');
   $('#expiry-resolved-label').text('');

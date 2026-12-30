@@ -1714,7 +1714,7 @@ font-weight: 700;
             ALERT_HISTORY: 20,
         };
 
-        let currentSym = 'NIFTY';
+        let currentSym = window.NiftyIndexContext ? window.NiftyIndexContext.get() : 'NIFTY';
         let alertHistory = [];
         let lastData = null;
 
@@ -2545,17 +2545,29 @@ font-weight: 700;
         /* ═══════════════════════════════════════════════
            SYM SWITCH
            ═══════════════════════════════════════════════ */
-        dom.symPills.forEach(btn => {
-            btn.addEventListener('click', function() {
+         dom.symPills.forEach(btn => {
+             btn.classList.toggle('on', btn.dataset.sym === currentSym);
+             btn.addEventListener('click', function() {
                 dom.symPills.forEach(b => b.className = 'sym-pill');
                 this.className = 'sym-pill on';
-                currentSym = this.dataset.sym;
-                loadAll();
+                 currentSym = this.dataset.sym;
+                 if(window.NiftyIndexContext) window.NiftyIndexContext.set(currentSym);
+                 loadAll();
             });
         });
 
-        /* ═══════════════════════════════════════════════
-           REFRESH
+         if(window.NiftyIndexContext){
+             window.NiftyIndexContext.onStorage(function(sym){
+                 currentSym = sym;
+                 dom.symPills.forEach(btn => {
+                     btn.classList.toggle('on', btn.dataset.sym === sym);
+                 });
+                 loadAll();
+             });
+         }
+
+         /* ═══════════════════════════════════════════════
+            REFRESH
            ═══════════════════════════════════════════════ */
         dom.refreshBtn.addEventListener('click', loadAll);
 
