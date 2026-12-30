@@ -38,6 +38,27 @@ class FakeSession:
 
 
 def make_row(**overrides):
+    action = str(overrides.get("opportunity_action", "BUY CE")).strip().upper()
+    lifecycle = str(overrides.get(
+        "lifecycle",
+        "CONFIRMED_CALL" if action == "BUY CE" else "CONFIRMED_PUT",
+    )).strip().upper()
+    option_type = "CE" if action == "BUY CE" else "PE"
+    price_levels = (
+        {
+            "entry_zone": {"low": 24980, "high": 25020},
+            "target_1": 25100, "target_2": 25200,
+            "stop_loss": 24900, "invalidation_level": 24880,
+            "basis": "test",
+        }
+        if action == "BUY CE"
+        else {
+            "entry_zone": {"low": 24980, "high": 25020},
+            "target_1": 24900, "target_2": 24800,
+            "stop_loss": 25100, "invalidation_level": 25120,
+            "basis": "test",
+        }
+    )
     values = {
         "id": 1,
         "timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
@@ -46,49 +67,44 @@ def make_row(**overrides):
         "symbol": "NIFTY",
         "instrument_type": "OPTION",
         "direction": "BULLISH",
-        "opportunity_action": "BUY CE",
+        "opportunity_action": action,
         "quality_score": 80,
         "confidence": 80,
         "reference_price": 25000,
         "expiry": "2026-12-24",
         "strike": 25000,
-        "option_type": "CE",
+        "option_type": option_type,
         "tradingsymbol": "NIFTY",
-        "lifecycle": "CONFIRMED",
+        "lifecycle": lifecycle,
         "risk_status": "APPROVED",
         "risk_reason": None,
         "data_source": "test",
         "data_quality": {"market_open": True, "spot_stale": False},
         "evidence": {
             "fresh_entry_allowed": True,
-            "risk_assessed_action": "BUY CE",
+            "risk_assessed_action": action,
             "strategy_decision": {
                 "metadata_version": 2,
-                "signal_action": "BUY CE",
+                "signal_action": action,
                 "fresh_entry_allowed": True,
-                "lifecycle": "CONFIRMED",
+                "lifecycle": lifecycle,
                 "entry_risk_authority": None,
             },
             "candidate_contract_available": True,
             "candidate_contract": {
-                "symbol": "NIFTY", "type": "CE", "expiry": "2026-12-24",
+                "symbol": "NIFTY", "type": option_type, "expiry": "2026-12-24",
                 "strike": 25000, "entry_price": 150, "sl": 120,
                 "t1": 180, "t2": 210, "t3": 240, "rr": 2.0,
                 "lot_size": 65,
             },
-            "price_levels": {
-                "entry_zone": {"low": 24980, "high": 25020},
-                "target_1": 25100, "target_2": 25200,
-                "stop_loss": 24900, "invalidation_level": 24880,
-                "basis": "test",
-            },
+"price_levels": price_levels,
         },
         "invalidation": {},
     }
     from app.services.entry_risk_authority import build_entry_risk_authority
 
     authority = build_entry_risk_authority(
-        action="BUY CE",
+        action=action,
         risk_assessment={
             "allowed": True,
             "lots": 1,
@@ -102,7 +118,7 @@ def make_row(**overrides):
         },
         selected_contract={
             "symbol": "NIFTY",
-            "type": "CE",
+            "type": option_type,
             "expiry": "2026-12-24",
             "strike": 25000,
             "entry_price": 150,
@@ -152,11 +168,36 @@ async def test_calls_snapshot_returns_empty_read_only_snapshot(monkeypatch):
     assert "not calibrated" in data["note"].lower()
 
 
+@pytest.mark.parametrize(("action", "lifecycle"), [
+    ("BUY CE", "CONFIRMED_CALL"),
+    ("BUY PE", "CONFIRMED_PUT"),
+])
 @pytest.mark.asyncio
-async def test_calls_snapshot_allows_only_fully_valid_entry(monkeypatch):
-    response = await fetch_snapshot(monkeypatch, make_row())
+async def test_calls_snapshot_allows_only_fully_valid_entry(monkeypatch, action, lifecycle):
+    response = await fetch_snapshot(
+        monkeypatch,
+        make_row(opportunity_action=action, lifecycle=lifecycle),
+    )
     assert response.status_code == 200
     assert response.json()["opportunities"][0]["fresh_entry_allowed"] is True
+
+
+@pytest.mark.parametrize(("action", "lifecycle"), [
+    ("BUY CE", "CONFIRMED"),
+    ("BUY CE", "CONFIRMED_PUT"),
+    ("BUY PE", "CONFIRMED"),
+    ("BUY PE", "CONFIRMED_CALL"),
+])
+@pytest.mark.asyncio
+async def test_calls_snapshot_rejects_nonmatching_confirmed_lifecycle(
+    monkeypatch, action, lifecycle
+):
+    response = await fetch_snapshot(
+        monkeypatch,
+        make_row(opportunity_action=action, lifecycle=lifecycle),
+    )
+    assert response.status_code == 200
+    assert response.json()["opportunities"][0]["fresh_entry_allowed"] is False
 
 
 @pytest.mark.parametrize("mutation", [
