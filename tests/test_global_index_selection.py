@@ -55,3 +55,17 @@ def test_accuracy_defaults_to_four_index_report_with_separate_single_index_mode(
     assert "const symbol = currentSymbol;" not in report_loader
     assert "const rows = Array.isArray(comparison.symbols) ? comparison.symbols : [];" in template
     assert "loadDailyClosingReport();" in template
+
+
+def test_terminal_restores_and_syncs_selected_index_across_tabs():
+    terminal = Path("app/templates/terminal.html").read_text(encoding="utf-8")
+
+    assert "const INDEX_CONTEXT_KEY = 'niftyProSelectedIndexV1';" in terminal
+    assert "const INDEX_CONTEXT_VALID = ['NIFTY','BANKNIFTY','FINNIFTY','SENSEX'];" in terminal
+    assert "let currentSym = readGlobalIndex();" in terminal
+    assert "localStorage.setItem(INDEX_CONTEXT_KEY, currentSym)" in terminal
+    assert "window.addEventListener('storage'" in terminal
+    assert "if(event.key !== INDEX_CONTEXT_KEY) return;" in terminal
+    assert "currentSym = next;" in terminal
+    assert "loadAll();" in terminal
+    assert "b.dataset.sym === currentSym" in terminal

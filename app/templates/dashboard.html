@@ -1149,76 +1149,12 @@
         document.getElementById('lt-universe-nse').textContent=n.available?((n.indices||[]).length+(n.stocks||[]).length):'Unavailable';
         document.getElementById('lt-universe-mcx-fut').textContent=m.available?(m.futures||[]).length:'Unavailable';
         document.getElementById('lt-universe-mcx-opt').textContent=m.available?(m.options_catalog||[]).length:'Unavailable';
-        document.getElementById('lt-universe-note').textContent='MCX Options catalogue only; live quotes/analysis not enabled. Missing data remains WAIT.';
+        document.getElementById('lt-universe-note').textContent='MCX FUTCOM quotes and analysis require an exact verified contract in Futures Workspace. OPTFUT is catalogue-only; no live CE/PE analysis. Missing data remains WAIT.';
       }).catch(function(){document.getElementById('lt-universe-note').textContent='Market registry unavailable; existing index dashboard remains available.';});
     })();
     </script>
 
-    <section id="mcx-goldpetal-widget" class="card" style="margin:10px 12px;padding:14px;border:1px solid var(--border);">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-    <div><div style="font-weight:800;">MCX · GOLD PETAL FUTURES</div><div id="mcx-gp-meta" style="font-size:.75rem;color:var(--text2);">Angel One MCX data check…</div></div>
-    <div style="text-align:right;"><div id="mcx-gp-ltp" style="font-size:1.45rem;font-weight:800;">--</div><button type="button" id="mcx-gp-refresh" class="btn btn-sm" style="margin-top:5px;">↻ Refresh</button></div>
-  </div>
-  <div id="mcx-gp-status" style="font-size:.76rem;color:var(--text2);margin-top:8px;">Quote status: checking</div>
-  <div style="font-size:.7rem;color:var(--text2);margin-top:5px;">MCX futures data only. Separate futures analysis; no NSE option-chain metrics are used.</div>
-  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;">
-    <button type="button" id="mcx-gp-analyze" class="btn btn-primary btn-sm">Run MCX Futures Analysis</button>
-    <span id="mcx-gp-analysis-action" style="font-weight:800;">Analysis not run</span>
-  </div>
-  <div id="mcx-gp-analysis-detail" style="font-size:.76rem;color:var(--text2);margin-top:7px;">Manual analysis only; no broker orders.</div>
-</section>
-<script>
-(function(){
-  var root=document.getElementById('mcx-goldpetal-widget');
-  if(!root || root.dataset.ready==='1') return;
-  root.dataset.ready='1';
-  var busy=false;
-  function refresh(){
-    if(busy) return;
-    busy=true;
-    var status=document.getElementById('mcx-gp-status');
-    status.textContent='Angel One MCX quote loading…';
-    fetch('/api/market/mcx/quote/GOLDPETAL',{cache:'no-store'})
-      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});})
-      .then(function(d){
-        if(!d.available){
-          document.getElementById('mcx-gp-ltp').textContent='--';
-          document.getElementById('mcx-gp-meta').textContent='Contract / quote not currently available';
-          status.textContent=d.reason||'Angel One MCX quote unavailable';
-          return;
-        }
-        document.getElementById('mcx-gp-ltp').textContent='₹'+Number(d.ltp).toLocaleString('en-IN',{maximumFractionDigits:2});
-        document.getElementById('mcx-gp-meta').textContent=d.tradingsymbol+' · Expiry '+d.expiry+' · Tick ₹'+d.tick_size+' · Lot '+d.lot_size;
-        status.textContent='Source: '+d.source+' · Observed '+d.observed_at+' · Exchange timestamp not supplied by this LTP endpoint';
-      })
-      .catch(function(e){status.textContent='MCX data unavailable: '+e.message;})
-      .finally(function(){busy=false;});
-  }
-  document.getElementById('mcx-gp-analyze').addEventListener('click',function(){
-    var button=this, action=document.getElementById('mcx-gp-analysis-action');
-    var detail=document.getElementById('mcx-gp-analysis-detail');
-    button.disabled=true; action.textContent='Checking candles…'; detail.textContent='Angel One MCX five-minute candle analysis';
-    fetch('/api/market/mcx/analysis/GOLDPETAL',{cache:'no-store'})
-      .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});})
-      .then(function(d){
-        action.textContent=d.action||'WAIT';
-        var parts=[d.reason||'No reason supplied'];
-        if(d.last_candle_at) parts.push('Candle '+d.last_candle_at);
-        if(d.rsi14!==undefined) parts.push('RSI '+d.rsi14+' · EMA9 '+d.ema9+' · EMA21 '+d.ema21);
-        if(d.eligible){parts.push('Entry ref ₹'+d.entry_reference+' · Stop ₹'+d.stop_reference+' · Target ₹'+d.target_reference);}
-        parts.push('Paper analysis only · execution disabled');
-        detail.textContent=parts.join(' | ');
-      })
-      .catch(function(e){action.textContent='WAIT';detail.textContent='MCX analysis unavailable: '+e.message;})
-      .finally(function(){button.disabled=false;});
-  });
-  document.getElementById('mcx-gp-refresh').addEventListener('click',refresh);
-  refresh();
-  window.setInterval(refresh,15000);
-})();
-</script>
-
-    <!-- ── WARNINGS ── -->
+        <!-- ── WARNINGS ── -->
     <div id="lt-warnings"></div>
 
     <!-- ══ POSITION MONITOR ══ -->
